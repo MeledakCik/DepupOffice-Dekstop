@@ -1161,7 +1161,7 @@ namespace DepupOfficeDesktop.Forms
             });
             var reveal = dialog.SmallButton("Lihat di Explorer", () =>
             {
-                Process.Start("explorer.exe", $"/select,\"{filePath}\"");
+                ShellOpen.Reveal(filePath);
             });
             dialog.Row(saveCopy, reveal);
             dialog.Action("Buka dokumen", true, () => { dialog.Close(); OpenDocument(filePath); });

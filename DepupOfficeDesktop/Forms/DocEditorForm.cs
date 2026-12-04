@@ -316,95 +316,59 @@ namespace DepupOfficeDesktop.Forms
         private static string Today() => DateTime.Now.ToString("d MMMM yyyy", new System.Globalization.CultureInfo("id-ID"));
         private static string RomanMonth() => new[] { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII" }[DateTime.Now.Month - 1];
 
-        // ================================================================ UI
-        private Button Tb(string text, string tip, Action act, int w = 0)
+        // ================================================================ UI (pita gaya Microsoft Word)
+        private readonly ToolTip _tips = new();
+        private OfficeRibbon _ribbon = null!;
+        private OfficeStatusBar _statusBar = null!;
+        private readonly Dictionary<string, OfficeButton> _marks = new();
+
+        /// <summary>Tombol pita: aksi lalu fokus kembali ke paragraf (pilihan teks tetap).</summary>
+        private OfficeButton Btn(string glyph, string label, string tip, Action act, OfficeButtonKind kind = OfficeButtonKind.Small, bool menu = false)
         {
-            var b = Theme.CreateButton(text, false, Theme.TEXT, Theme.S(34), w > 0 ? Theme.S(w) : 0);
-            b.BackColor = Theme.SURFACE; b.Font = Theme.FontLabel(9.5f);
-            b.Padding = new Padding(Theme.S(6), 0, Theme.S(6), 0);
-            b.Margin = new Padding(Theme.S(2), Theme.S(3), Theme.S(2), Theme.S(3));
-            b.TabStop = false;
-            b.Click += (s, e) => { act(); _current?.Focus(); };
-            new ToolTip().SetToolTip(b, tip);
+            var b = new OfficeButton(glyph, label, tip, kind) { DropDown = menu };
+            b.Click += (s, e) => { act(); if (!menu) _current?.Focus(); };
+            _tips.SetToolTip(b, tip);
             return b;
         }
 
-        private Control Sep() => new Panel { Width = 1, Height = Theme.S(26), BackColor = Theme.LINE, Margin = new Padding(Theme.S(6), Theme.S(7), Theme.S(6), 0) };
+        private OfficeButton Icon(string glyph, string tip, Action act, bool menu = false) => Btn(glyph, "", tip, act, OfficeButtonKind.Icon, menu);
+
+        private OfficeButton Mark(string key, OfficeButton b) { _marks[key] = b; return b; }
 
         private void BuildUi()
         {
             int S(int v) => Theme.S(v);
-            // ---- bilah atas
-            var top = new Panel { Dock = DockStyle.Top, Height = S(64), BackColor = Theme.BG };
-            var back = Theme.CreateButton("←  Kembali", false, Theme.TEXT, S(40), S(120));
-            back.BackColor = Theme.SURFACE; back.Location = new Point(S(16), S(12)); back.Click += (s, e) => Close();
-            _titleLbl = new Label { AutoSize = true, Font = Theme.FontHead(13f), ForeColor = Theme.TEXT, Location = new Point(S(150), S(20)), UseMnemonic = false };
-            var right = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = new Padding(0, S(12), S(16), 0), BackColor = Theme.BG };
-            var undo = Theme.CreateButton("↩", false, Theme.TEXT, S(40), S(44)); undo.BackColor = Theme.SURFACE; undo.Click += (s, e) => Undo();
-            var redo = Theme.CreateButton("↪", false, Theme.TEXT, S(40), S(44)); redo.BackColor = Theme.SURFACE; redo.Click += (s, e) => Redo();
-            undo.Font = redo.Font = new Font("Segoe UI Symbol", 13f); undo.Padding = redo.Padding = Padding.Empty;
-            var preview = Theme.CreateButton("👁  Pratinjau / PDF", false, Theme.ACCENT, S(40)); preview.BackColor = Theme.SURFACE; preview.Click += (s, e) => PreviewDoc();
-            var saveAs = Theme.CreateButton("Simpan Sebagai…", false, Theme.TEXT, S(40)); saveAs.BackColor = Theme.SURFACE; saveAs.Click += (s, e) => SaveAs();
-            var save = Theme.CreateButton("💾  Simpan", true, Theme.ACCENT, S(40), S(120)); save.Click += (s, e) => Save();
-            foreach (var b in new Control[] { undo, redo, preview, saveAs, save }) { b.Margin = new Padding(S(4), 0, S(4), 0); right.Controls.Add(b); }
-            new ToolTip().SetToolTip(undo, "Urungkan (Ctrl+Z)"); new ToolTip().SetToolTip(redo, "Ulangi (Ctrl+Y)");
-            top.Controls.AddRange(new Control[] { back, _titleLbl, right });
+            // ---- bilah judul: Kembali · W · Simpan/Urungkan/Ulangi · judul · Pratinjau · Simpan
+            _titleLbl = new Label { AutoSize = true, Font = Theme.FontHead(12f), ForeColor = Theme.TEXT, UseMnemonic = false };
+            var top = new OfficeHeader(OfficeApp.Word, _titleLbl, Close);
+            top.AddQuick("save", "Simpan (Ctrl+S)", () => Save());
+            top.AddQuick("undo", "Urungkan (Ctrl+Z)", Undo);
+            top.AddQuick("redo", "Ulangi (Ctrl+Y)", Redo);
+            top.AddAction("Pratinjau / PDF", "Pratinjau cetak & ekspor PDF", false, PreviewDoc);
+            top.AddAction("Simpan", "Simpan (Ctrl+S)", true, () => Save());
 
-            // ---- toolbar format
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, BackColor = Theme.SURFACE, WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, AutoScroll = false, Padding = new Padding(S(10), S(2), S(10), S(6)) };  // membungkus ke baris kedua seperti ribbon saat jendela sempit
-            _cmbStyle = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(150), Font = Theme.FontBody(9.5f), Margin = new Padding(S(2), S(8), S(4), 0) };
+            // ---- kotak pilihan gaya, huruf, ukuran (tetap hidup di tab Beranda)
+            _cmbStyle = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(132), Font = Theme.FontBody(9f), FlatStyle = FlatStyle.System, AccessibleName = "Gaya paragraf" };
             foreach (StdStyle s in Enum.GetValues(typeof(StdStyle))) _cmbStyle.Items.Add(StdStyles.Label(s));
             _cmbStyle.SelectionChangeCommitted += (s, e) => { ApplyStyle((StdStyle)_cmbStyle.SelectedIndex); _current?.Focus(); };
-            _cmbFont = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(150), Font = Theme.FontBody(9.5f), Margin = new Padding(S(2), S(8), S(4), 0) };
+            _cmbFont = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(150), Font = Theme.FontBody(9f), FlatStyle = FlatStyle.System, AccessibleName = "Jenis huruf" };
             _cmbFont.Items.AddRange(new object[] { "Calibri", "Arial", "Times New Roman", "Cambria", "Georgia", "Verdana", "Tahoma", "Segoe UI", "Garamond", "Book Antiqua", "Century Gothic", "Comic Sans MS", "Courier New", "Bookman Old Style" });
             _cmbFont.SelectionChangeCommitted += (s, e) => { if (_cmbFont.SelectedItem is string f) ApplyChar(c => c with { Font = f }); _current?.Focus(); };
             _cmbFont.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; var f = _cmbFont.Text.Trim(); if (f.Length > 0) ApplyChar(c => c with { Font = f }); _current?.Focus(); } };
-            _cmbSize = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(58), Font = Theme.FontBody(9.5f), Margin = new Padding(S(2), S(8), S(4), 0) };
+            _cmbSize = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(54), Font = Theme.FontBody(9f), FlatStyle = FlatStyle.System, AccessibleName = "Ukuran huruf" };
             _cmbSize.Items.AddRange(new object[] { "8", "9", "10", "10.5", "11", "12", "14", "16", "18", "20", "24", "28", "36", "48", "72" });
             void SetSize() { if (double.TryParse(_cmbSize.Text.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var pt) && pt >= 1 && pt <= 400) ApplyChar(c => c with { Sz = (int)Math.Round(pt * 2) }); }
             _cmbSize.SelectionChangeCommitted += (s, e) => BeginInvoke(new Action(() => { SetSize(); _current?.Focus(); }));
             _cmbSize.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SetSize(); _current?.Focus(); } };
 
-            bar.Controls.AddRange(new Control[]
-            {
-                _cmbStyle, _cmbFont, _cmbSize, Sep(),
-                Tb("B", "Tebal (Ctrl+B)", () => ToggleChar(c => c.B == true, (c, v) => c with { B = v }), 36),
-                Tb("I", "Miring (Ctrl+I)", () => ToggleChar(c => c.I == true, (c, v) => c with { I = v }), 36),
-                Tb("U", "Garis bawah (Ctrl+U)", () => ToggleChar(c => c.U == true, (c, v) => c with { U = v }), 36),
-                Tb("S", "Coret", () => ToggleChar(c => c.S == true, (c, v) => c with { S = v }), 36),
-                Tb("A▾", "Warna teks", PickColor, 46),
-                Tb("🖍", "Stabilo", PickHighlight, 42),
-                Sep(),
-                Tb("⯇", "Rata kiri (Ctrl+L)", () => ApplyPara(p => p with { Align = 0 }), 36),
-                Tb("≡", "Rata tengah (Ctrl+E)", () => ApplyPara(p => p with { Align = 1 }), 36),
-                Tb("⯈", "Rata kanan (Ctrl+R)", () => ApplyPara(p => p with { Align = 2 }), 36),
-                Tb("☰", "Rata kiri-kanan (Ctrl+J)", () => ApplyPara(p => p with { Align = 3 }), 36),
-                Sep(),
-                Tb("•≡", "Daftar poin", () => ToggleList(true), 42),
-                Tb("1≡", "Daftar nomor", () => ToggleList(false), 42),
-                Tb("⇤", "Kurangi indentasi", () => Indent(-1), 36),
-                Tb("⇥", "Tambah indentasi", () => Indent(1), 36),
-                Tb("↕", "Spasi baris", LineSpacingMenu, 36),
-                Sep(),
-                Tb("▦ Tabel", "Sisipkan tabel", InsertTable),
-                Tb("🖼 Gambar", "Sisipkan gambar", InsertImage),
-                Tb("✍ TTD", "Sisipkan tanda tangan / stempel dari pustaka", InsertSignature),
-                Tb("⤓ Halaman", "Pemisah halaman", InsertPageBreak),
-                Tb("📄 Halaman…", "Ukuran kertas, orientasi & margin", PageSetupDialog),
-                Sep(),
-                Tb("🔍 Cari", "Cari & Ganti (Ctrl+F / Ctrl+H)", () => ShowFindReplace(false)),
-                Tb("⋯ Lainnya", "Hapus format, superskrip, kunci dokumen, bacakan", MoreMenu),
-            });
+            _ribbon = new OfficeRibbon(OfficeApp.Word, new[] { "Beranda", "Sisipkan", "Tata Letak", "Tinjau", "Tampilan" }, BuildRibbonTab);
+            _ribbon.FileMenuRequested += _ => ShowFileMenu();
+            _ribbon.TabChanged += _ => SyncToolbar();
 
-            // ---- status
-            var status = new Panel { Dock = DockStyle.Bottom, Height = S(30), BackColor = Theme.SURFACE };
-            _statusLbl = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(16), 0, 0, 0), Font = Theme.FontBody(9f), ForeColor = Theme.MUTED };
-            var zoomOut = Theme.CreateButton("−", false, Theme.TEXT, S(24), S(36)); zoomOut.Click += (s, e) => SetZoom(_zoom - 0.1f);
-            var zoomIn = Theme.CreateButton("+", false, Theme.TEXT, S(24), S(36)); zoomIn.Click += (s, e) => SetZoom(_zoom + 0.1f);
-            zoomOut.Padding = zoomIn.Padding = Padding.Empty; zoomOut.BackColor = zoomIn.BackColor = Theme.SOFT;
-            var zf = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, Padding = new Padding(0, S(3), S(12), 0) };
-            zf.Controls.AddRange(new Control[] { zoomOut, zoomIn });
-            status.Controls.Add(_statusLbl); status.Controls.Add(zf);
+            // ---- status: halaman · kata · zoom
+            _statusBar = new OfficeStatusBar(OfficeApp.Word, zoom: true, min: 50, max: 250);
+            _statusBar.ZoomChanged += pct => SetZoom(pct / 100f);
+            _statusLbl = _statusBar.LeftLabel;
 
             // ---- kertas
             _scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.CANVAS };
@@ -422,11 +386,217 @@ namespace DepupOfficeDesktop.Forms
             };
 
             Controls.Add(_scroll);
-            Controls.Add(status);
-            Controls.Add(bar);
+            Controls.Add(_statusBar);
+            Controls.Add(_ribbon);
             Controls.Add(top);
             UpdateTitle();
         }
+
+        private void BuildRibbonTab(int tab, OfficeRibbonPage page)
+        {
+            switch (tab)
+            {
+                case 0:   // Beranda
+                    page.Group("Papan Klip")
+                        .Large(Btn("paste", "Tempel", "Tempel (Ctrl+V)", () => { if (_current != null) PasteText(_current); }, OfficeButtonKind.Large))
+                        .Stack(Btn("cut", "Potong", "Potong (Ctrl+X)", () => { if (_current is { } b && b.SelectionLength > 0) { TypingSnapshot(); b.Cut(); MarkDirty(); } }),
+                               Btn("copy", "Salin", "Salin (Ctrl+C)", () => { if (_current is { } b && b.SelectionLength > 0) b.Copy(); }),
+                               Btn("format_clear", "Hapus Format", "Hapus format karakter", () => ApplyChar(_ => CharFmt.EMPTY)));
+                    var color = Icon("font_color", "Warna teks", PickColor, menu: true); color.Swatch = Color.FromArgb(0xC0, 0, 0);
+                    var hl = Icon("highlight", "Warna stabilo", PickHighlight, menu: true); hl.Swatch = Color.FromArgb(0xFF, 0xE6, 0x00);
+                    page.Group("Font").Rows(
+                        new Control[] { _cmbFont, _cmbSize, Icon("font_grow", "Perbesar huruf (Ctrl+])", () => StepFont(1)), Icon("font_shrink", "Perkecil huruf (Ctrl+[)", () => StepFont(-1)), Icon("case", "Ubah huruf besar/kecil", CaseMenu, menu: true) },
+                        new Control[]
+                        {
+                            Mark("b", Icon("bold", "Tebal (Ctrl+B)", () => ToggleChar(c => c.B == true, (c, v) => c with { B = v }))),
+                            Mark("i", Icon("italic", "Miring (Ctrl+I)", () => ToggleChar(c => c.I == true, (c, v) => c with { I = v }))),
+                            Mark("u", Icon("underline", "Garis bawah (Ctrl+U)", () => ToggleChar(c => c.U == true, (c, v) => c with { U = v }))),
+                            Mark("s", Icon("strike", "Coret", () => ToggleChar(c => c.S == true, (c, v) => c with { S = v }))),
+                            Mark("sub", Icon("subscript", "Subskrip (H₂O)", () => ToggleChar(c => c.Va == 2, (c, v) => c with { Va = v ? 2 : 0 }))),
+                            Mark("sup", Icon("superscript", "Superskrip (x²)", () => ToggleChar(c => c.Va == 1, (c, v) => c with { Va = v ? 1 : 0 }))),
+                            color, hl,
+                        });
+                    page.Group("Paragraf").Rows(
+                        new Control[]
+                        {
+                            Mark("bul", Icon("list_bullet", "Daftar poin", () => ToggleList(true))),
+                            Mark("num", Icon("list_number", "Daftar nomor", () => ToggleList(false))),
+                            Icon("indent_dec", "Kurangi indentasi", () => Indent(-1)),
+                            Icon("indent_inc", "Tambah indentasi", () => Indent(1)),
+                            Icon("line_spacing", "Spasi baris & paragraf", LineSpacingMenu, menu: true),
+                        },
+                        new Control[]
+                        {
+                            Mark("a0", Icon("align_left", "Rata kiri (Ctrl+L)", () => ApplyPara(p => p with { Align = 0 }))),
+                            Mark("a1", Icon("align_center", "Rata tengah (Ctrl+E)", () => ApplyPara(p => p with { Align = 1 }))),
+                            Mark("a2", Icon("align_right", "Rata kanan (Ctrl+R)", () => ApplyPara(p => p with { Align = 2 }))),
+                            Mark("a3", Icon("align_justify", "Rata kiri-kanan (Ctrl+J)", () => ApplyPara(p => p with { Align = 3 }))),
+                        });
+                    page.Group("Gaya").Rows(
+                        new Control[] { _cmbStyle },
+                        new Control[]
+                        {
+                            Btn("", "Judul 1", "Gaya Judul 1", () => { ApplyStyle(StdStyle.H1); }),
+                            Btn("", "Judul 2", "Gaya Judul 2", () => { ApplyStyle(StdStyle.H2); }),
+                            Btn("", "Normal", "Gaya Normal", () => { ApplyStyle(StdStyle.Normal); }),
+                        });
+                    page.Group("Pengeditan").Stack(
+                        Btn("find", "Cari", "Cari (Ctrl+F)", () => ShowFindReplace(false)),
+                        Btn("replace", "Ganti", "Ganti (Ctrl+H)", () => ShowFindReplace(true)));
+                    break;
+                case 1:   // Sisipkan
+                    page.Group("Halaman").Large(Btn("page_break", "Pemisah\nHalaman", "Sisipkan pemisah halaman (Ctrl+Enter)", InsertPageBreak, OfficeButtonKind.Large));
+                    page.Group("Tabel").Large(Btn("table", "Tabel", "Sisipkan tabel", InsertTable, OfficeButtonKind.Large));
+                    page.Group("Ilustrasi")
+                        .Large(Btn("image", "Gambar", "Sisipkan gambar dari berkas", InsertImage, OfficeButtonKind.Large))
+                        .Large(Btn("sign", "Tanda\nTangan", "Sisipkan tanda tangan / stempel dari pustaka", InsertSignature, OfficeButtonKind.Large));
+                    break;
+                case 2:   // Tata Letak
+                    page.Group("Pengaturan Halaman")
+                        .Large(Btn("margins", "Margin", "Margin halaman", MarginMenu, OfficeButtonKind.Large, menu: true))
+                        .Large(Btn("orientation", "Orientasi", "Potret atau lanskap", OrientationMenu, OfficeButtonKind.Large, menu: true))
+                        .Large(Btn("page", "Ukuran", "Ukuran kertas", PaperMenu, OfficeButtonKind.Large, menu: true))
+                        .Large(Btn("page_setup", "Atur\nHalaman", "Ukuran kertas, orientasi & margin", PageSetupDialog, OfficeButtonKind.Large))
+                        .Large(Btn("page_break", "Pemisah", "Sisipkan pemisah halaman", InsertPageBreak, OfficeButtonKind.Large));
+                    page.Group("Paragraf").Stack(
+                        Btn("indent_inc", "Tambah indentasi", "Tambah indentasi", () => Indent(1)),
+                        Btn("indent_dec", "Kurangi indentasi", "Kurangi indentasi", () => Indent(-1)),
+                        Btn("line_spacing", "Spasi", "Spasi baris & paragraf", LineSpacingMenu, menu: true));
+                    break;
+                case 3:   // Tinjau
+                    page.Group("Pemeriksaan").Large(Btn("word_count", "Jumlah\nKata", "Statistik dokumen", ShowWordCount, OfficeButtonKind.Large));
+                    page.Group("Ucapan").Large(Btn("volume", "Bacakan", "Bacakan dokumen dengan suara", () =>
+                        VoiceReaderManager.ShowVoiceReaderDialog(this, _displayName, string.Join("\n", _doc.AllParas().Select(p => p.Text))), OfficeButtonKind.Large));
+                    page.Group("Lindungi").Large(Btn("lock", "Batasi\nPengeditan", "Kunci dokumen (hanya-baca + password) atau lepas kunci", ProtectMenu, OfficeButtonKind.Large, menu: true));
+                    break;
+                default:  // Tampilan
+                    page.Group("Zoom")
+                        .Large(Btn("zoom_in", "Zoom", "Pilih tingkat zoom", ZoomMenu, OfficeButtonKind.Large, menu: true))
+                        .Large(Btn("zoom_fit", "100%", "Zoom 100%", () => SetZoom(1f), OfficeButtonKind.Large))
+                        .Large(Btn("page", "Lebar\nHalaman", "Paskan lebar halaman dengan jendela", FitPageWidth, OfficeButtonKind.Large));
+                    page.Group("Pratinjau").Large(Btn("preview", "Pratinjau\n& PDF", "Pratinjau cetak, cetak & ekspor PDF", PreviewDoc, OfficeButtonKind.Large));
+                    break;
+            }
+        }
+
+        private void ShowFileMenu()
+        {
+            var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
+            m.Items.Add("Simpan\tCtrl+S", DepupIcons.Render("download", Theme.S(18), Theme.TEXT), (s, e) => Save());
+            m.Items.Add("Simpan Sebagai…\tCtrl+Shift+S", null, (s, e) => SaveAs());
+            m.Items.Add("Pratinjau, Cetak & Ekspor PDF…", DepupIcons.Render("pdf", Theme.S(18), Theme.TEXT), (s, e) => PreviewDoc());
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Pengaturan Halaman…", null, (s, e) => PageSetupDialog());
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Tutup", DepupIcons.Render("close", Theme.S(18), Theme.TEXT), (s, e) => Close());
+            _ribbon.ShowFileMenu(m);
+        }
+
+        private void StepFont(int dir)
+        {
+            var b = _current; if (b == null) return;
+            int[] steps = { 16, 18, 20, 21, 22, 24, 28, 32, 36, 40, 48, 56, 72, 96, 144 };
+            int cur = b.EffectiveAtSelection().Sz ?? 22;
+            int next = dir > 0 ? steps.FirstOrDefault(v => v > cur, Math.Min(800, cur + 8)) : steps.LastOrDefault(v => v < cur, Math.Max(2, cur - 2));
+            ApplyChar(c => c with { Sz = next });
+            SyncToolbar();
+        }
+
+        private void CaseMenu()
+        {
+            var m = new ContextMenuStrip();
+            m.Items.Add("HURUF BESAR SEMUA", null, (s, e) => ChangeCase(true));
+            m.Items.Add("huruf kecil semua", null, (s, e) => ChangeCase(false));
+            m.Show(Cursor.Position);
+        }
+
+        private void ProtectMenu()
+        {
+            bool locked = _protectPw != null || (!_removeProtection && _savePath != null && DocxProtect.Of(_savePath) != null);
+            if (locked) { _protectPw = null; _removeProtection = true; MarkDirty(); Theme.Toast(this, "Kunci dilepas saat dokumen disimpan"); }
+            else LockDocument();
+        }
+
+        private void SetPage(Func<PageSetup, PageSetup> change)
+        {
+            Snapshot();
+            _doc.Page = change(Page);
+            MarkDirty();
+            RebuildDocument(_current?.Para, _current?.SelectionStart ?? 0);
+        }
+
+        private void MarginMenu()
+        {
+            var m = new ContextMenuStrip();
+            foreach (var (label, v) in new[] { ("Normal (2,54 cm)", 1440), ("Sempit (1,27 cm)", 720), ("Sedang (1,9 cm)", 1080), ("Lebar (3,8 cm)", 2160), ("Standar Indonesia (2,5 cm)", 1417) })
+            {
+                var it = new ToolStripMenuItem(label) { Checked = Page.Top == v && Page.Left == v };
+                it.Click += (s, e) => SetPage(p => p with { Top = v, Right = v, Bottom = v, Left = v });
+                m.Items.Add(it);
+            }
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Margin khusus…", null, (s, e) => PageSetupDialog());
+            m.Show(Cursor.Position);
+        }
+
+        private void OrientationMenu()
+        {
+            var m = new ContextMenuStrip();
+            bool land = Page.W > Page.H;
+            var p1 = new ToolStripMenuItem("Potret") { Checked = !land };
+            p1.Click += (s, e) => { if (land) SetPage(p => p with { W = Math.Min(p.W, p.H), H = Math.Max(p.W, p.H), Landscape = false }); };
+            var p2 = new ToolStripMenuItem("Lanskap") { Checked = land };
+            p2.Click += (s, e) => { if (!land) SetPage(p => p with { W = Math.Max(p.W, p.H), H = Math.Min(p.W, p.H), Landscape = true }); };
+            m.Items.AddRange(new ToolStripItem[] { p1, p2 });
+            m.Show(Cursor.Position);
+        }
+
+        private void PaperMenu()
+        {
+            var m = new ContextMenuStrip();
+            bool land = Page.W > Page.H;
+            int sw = Math.Min(Page.W, Page.H), sh = Math.Max(Page.W, Page.H);
+            foreach (var (label, w, h) in new[] { ("A4 (21 × 29,7 cm)", 11906, 16838), ("Letter (21,6 × 27,9 cm)", 12240, 15840), ("F4 / Folio (21,5 × 33 cm)", 11907, 18720), ("Legal (21,6 × 35,6 cm)", 12240, 20160) })
+            {
+                var it = new ToolStripMenuItem(label) { Checked = sw == w && sh == h };
+                it.Click += (s, e) => SetPage(p => land ? p with { W = h, H = w } : p with { W = w, H = h });
+                m.Items.Add(it);
+            }
+            m.Show(Cursor.Position);
+        }
+
+        private void ZoomMenu()
+        {
+            var m = new ContextMenuStrip();
+            foreach (var z in new[] { 50, 75, 100, 125, 150, 200, 250 })
+            {
+                var it = new ToolStripMenuItem(z + "%") { Checked = Math.Abs(_zoom * 100 - z) < 1 };
+                it.Click += (s, e) => SetZoom(z / 100f);
+                m.Items.Add(it);
+            }
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Lebar halaman", null, (s, e) => FitPageWidth());
+            m.Show(Cursor.Position);
+        }
+
+        private void FitPageWidth()
+        {
+            float avail = _scroll.ClientSize.Width - Theme.S(48);
+            float at1 = Page.W / 15f * (DeviceDpi / 96f);
+            if (at1 > 0) SetZoom((float)Math.Round(avail / at1, 2));
+        }
+
+        private void ShowWordCount()
+        {
+            var paras = _doc.AllParas().ToList();
+            int words = paras.Sum(p => p.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length);
+            int chars = paras.Sum(p => p.Text.Length);
+            int noSpace = paras.Sum(p => p.Text.Count(c => !char.IsWhiteSpace(c)));
+            int nonEmpty = paras.Count(p => p.Text.Trim().Length > 0);
+            MessageBox.Show(this, $"Kata\t\t\t{words:N0}\nKarakter (tanpa spasi)\t{noSpace:N0}\nKarakter (dengan spasi)\t{chars:N0}\nParagraf\t\t\t{nonEmpty:N0}",
+                "Jumlah Kata", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
 
         private PageSetup Page => _doc.Page ?? new PageSetup(11906, 16838, false, 1440, 1440, 1440, 1440);
         internal int TextWidthPx => Px(Page.TextWidth);
@@ -550,7 +720,9 @@ namespace DepupOfficeDesktop.Forms
                 _ => $"{pg.W / 567.0:0.#}×{pg.H / 567.0:0.#} cm"
             };
             int words = _doc.AllParas().Sum(p => p.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length);
-            _statusLbl.Text = $"{size} {(pg.Landscape || pg.W > pg.H ? "lanskap" : "potret")} • {words:N0} kata • Zoom {(int)Math.Round(_zoom * 100)}% • Ctrl + roda mouse untuk zoom";
+            _statusLbl.Text = $"{size} {(pg.Landscape || pg.W > pg.H ? "lanskap" : "potret")}     {words:N0} kata     Bahasa Indonesia";
+            _statusBar.RightText = "Ctrl + roda mouse untuk zoom";
+            _statusBar.SetZoom((int)Math.Round(_zoom * 100));
         }
 
         private void SetZoom(float z)
@@ -617,8 +789,18 @@ namespace DepupOfficeDesktop.Forms
             int idx = name switch { "title" => 1, "subtitle" => 2, "quote" => 6, _ => lvl switch { 1 => 3, 2 => 4, 3 => 5, _ => 0 } };
             if (_cmbStyle.SelectedIndex != idx) _cmbStyle.SelectedIndex = idx;
             var f = b.FormatAtCaret();
-            _cmbFont.Text = f.Font ?? "Calibri";
-            _cmbSize.Text = ((f.Sz ?? 22) / 2.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            if (!_cmbFont.Focused) _cmbFont.Text = f.Font ?? "Calibri";
+            if (!_cmbSize.Focused) _cmbSize.Text = ((f.Sz ?? 22) / 2.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            // tombol tertekan mengikuti teks & paragraf di kursor (seperti Word)
+            var c = b.EffectiveAtSelection();
+            var eff = _doc.EffPara(p.Pf);
+            void M(string k, bool on) { if (_marks.TryGetValue(k, out var btn) && !btn.IsDisposed) btn.Checked = on; }
+            M("b", c.B == true); M("i", c.I == true); M("u", c.U == true); M("s", c.S == true);
+            M("sub", c.Va == 2); M("sup", c.Va == 1);
+            bool list = eff.NumId is > 0;
+            M("bul", list && _doc.IsBulletList(eff.NumId)); M("num", list && !_doc.IsBulletList(eff.NumId));
+            int al = eff.Align ?? 0;
+            for (int i = 0; i < 4; i++) M("a" + i, al == i);
         }
 
         // ================================================================ perintah format
@@ -628,6 +810,7 @@ namespace DepupOfficeDesktop.Forms
             Snapshot();
             b.ApplyCharFormat(change);
             MarkDirty();
+            SyncToolbar();
         }
 
         private void ToggleChar(Func<CharFmt, bool> isOn, Func<CharFmt, bool, CharFmt> set)
@@ -645,6 +828,7 @@ namespace DepupOfficeDesktop.Forms
             b.RenderAll();
             RefreshLabels();
             MarkDirty();
+            SyncToolbar();
         }
 
         private void ApplyStyle(StdStyle s)
@@ -714,25 +898,6 @@ namespace DepupOfficeDesktop.Forms
                 item.Click += (s, e) => ApplyChar(c => c with { Bg = v });
                 m.Items.Add(item);
             }
-            m.Show(Cursor.Position);
-        }
-
-        // ================================================================ menu Lainnya
-        private void MoreMenu()
-        {
-            var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
-            m.Items.Add("Hapus format karakter", null, (s, e) => ApplyChar(_ => CharFmt.EMPTY));
-            m.Items.Add("Superskrip (x²)", null, (s, e) => ToggleChar(c => c.Va == 1, (c, v) => c with { Va = v ? 1 : 0 }));
-            m.Items.Add("Subskrip (H₂O)", null, (s, e) => ToggleChar(c => c.Va == 2, (c, v) => c with { Va = v ? 2 : 0 }));
-            m.Items.Add("HURUF BESAR SEMUA", null, (s, e) => ChangeCase(true));
-            m.Items.Add("huruf kecil semua", null, (s, e) => ChangeCase(false));
-            m.Items.Add(new ToolStripSeparator());
-            m.Items.Add("Cari & Ganti…", null, (s, e) => ShowFindReplace(true));
-            m.Items.Add("🔊 Bacakan dokumen", null, (s, e) => VoiceReaderManager.ShowVoiceReaderDialog(this, _displayName, string.Join("\n", _doc.AllParas().Select(p => p.Text))));
-            m.Items.Add(new ToolStripSeparator());
-            bool locked = _protectPw != null || (!_removeProtection && _savePath != null && DocxProtect.Of(_savePath) != null);
-            if (locked) m.Items.Add("🔓 Buka kunci dokumen (bebas diedit)", null, (s, e) => { _protectPw = null; _removeProtection = true; MarkDirty(); Theme.Toast(this, "Kunci dilepas saat dokumen disimpan"); });
-            else m.Items.Add("🔒 Kunci dokumen (hanya-baca + password)…", null, (s, e) => LockDocument());
             m.Show(Cursor.Position);
         }
 
@@ -1222,6 +1387,8 @@ namespace DepupOfficeDesktop.Forms
                 case Keys.Control | Keys.V: case Keys.Shift | Keys.Insert: if (ActiveControlDeep() is ParaBox pb) { PasteText(pb); return true; } break;
                 case Keys.Control | Keys.D1: case Keys.Control | Keys.D2: case Keys.Control | Keys.D5: case Keys.Control | Keys.Shift | Keys.L: return true;
                 case Keys.Control | Keys.F: ShowFindReplace(false); return true;
+                case Keys.Control | Keys.OemCloseBrackets: StepFont(1); return true;
+                case Keys.Control | Keys.OemOpenBrackets: StepFont(-1); return true;
                 case Keys.Control | Keys.H: ShowFindReplace(true); return true;
                 case Keys.Control | Keys.S: Save(); return true;
                 case Keys.Control | Keys.Shift | Keys.S: SaveAs(); return true;

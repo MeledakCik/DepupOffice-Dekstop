@@ -115,7 +115,7 @@ namespace DepupOfficeDesktop.Controls
         private static void OpenExternal(string uri)
         {
             if (!(uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || uri.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))) return;
-            try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); } catch { }
+            ShellOpen.Open(uri);
         }
 
         /// <summary>Tampilkan dokumen hasil render. Kepemilikan <paramref name="doc"/> berpindah ke kontrol ini.</summary>

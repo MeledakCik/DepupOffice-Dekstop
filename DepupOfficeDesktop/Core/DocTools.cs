@@ -305,7 +305,7 @@ namespace DepupOfficeDesktop.Core
         {
             var ext = Path.GetExtension(path).ToLowerInvariant();
             // PDF: tiap halaman dibersihkan sendiri lalu dipisah \f (penanda halaman untuk hasil pencarian)
-            if (ext == ".pdf") return string.Join("\f\n", PdfToolsX.OcrPages(path, maxPdfPages, progress).Select(AiText.Clean));
+            if (ext == ".pdf") return string.Join("\f\n", PdfToolsX.PageTexts(path, maxPdfPages, progress).Select(AiText.Clean));
             string t = ext switch
             {
                 ".docx" => DocxPlain(path),

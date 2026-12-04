@@ -18,7 +18,10 @@ namespace DepupOfficeDesktop.Core
         {
             get
             {
-                var d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DepupOfficeDesktop", "signatures");
+                // sama dengan LocalAppData\DepupOfficeDesktop\signatures; ikut AppStorage (juga saat uji terisolasi)
+                var d = Path.Combine(string.IsNullOrEmpty(AppStorage.AppDataDir)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DepupOfficeDesktop")
+                    : AppStorage.AppDataDir, "signatures");
                 Directory.CreateDirectory(d);
                 return d;
             }

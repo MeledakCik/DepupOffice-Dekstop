@@ -66,6 +66,23 @@ public sealed class MigrationTests
 
     private static string Sha(byte[] b) => Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant();
 
+    /// <summary>
+    /// Berkas Dokumen Terlindungi yang sama persis dengan fixture CrossPlatformTest.kt Android (dibuat iPhone, dibuka Android):
+    /// PC harus membukanya dengan kode akses yang sama dan mengenali password edit guru.
+    /// </summary>
+    [Fact]
+    public void OpensProtectedDocumentMadeOnPhone()
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "ios_protected_v3.pdf"));
+        Assert.True(ProtectedDoc.IsProtected(bytes));
+        Assert.Equal(3, ProtectedDoc.InfoOf(bytes).Version);
+        Assert.Equal(Encoding.ASCII.GetBytes("%PDF-1.4 contoh isi rahasia"), ProtectedDoc.Open(bytes, "7kq2-m9xd-4rtw"));
+        Assert.Throws<SecurePackage.AccessCodeException>(() => ProtectedDoc.Open(bytes, "AAAA-BBBB-CCCC"));
+        Assert.True(ProtectedDoc.VerifyEditPassword(bytes, "GuruRahasia!", "7KQ2-M9XD-4RTW"));
+        Assert.False(ProtectedDoc.VerifyEditPassword(bytes, "gururahasia!", "7KQ2-M9XD-4RTW"));
+        Assert.Single(PdfFile.Open(bytes).Pages());   // sampul tetap bisa dibaca pembaca PDF biasa
+    }
+
     /// <summary>Vektor referensi lintas platform dari SecurePackageTest.kt (Android) — juga diverifikasi iOS &amp; Python.</summary>
     [Fact]
     public void V3MatchesCrossPlatformReferenceVector()

@@ -33,7 +33,7 @@ namespace DepupOfficeDesktop.Forms
         private Label _title = null!, _status = null!, _statusRight = null!;
         private ComboBox _font = null!, _size = null!;
         private readonly List<Control> _formatControls = new();
-        private readonly Dictionary<string, Button> _toggles = new();
+        private readonly Dictionary<string, OfficeButton> _toggles = new();
         private readonly ToolTip _tips = new() { InitialDelay = 300 };
 
         // sunting teks di tempat
@@ -109,32 +109,25 @@ namespace DepupOfficeDesktop.Forms
 
         // ================================================================ UI
 
-        private Button Tb(string text, string tip, Action act, int w = 0, bool format = false)
+        private OfficeButton Tb(string? glyph, string label, string tip, Action act, OfficeButtonKind kind = OfficeButtonKind.Small, bool format = false)
         {
-            var b = Theme.CreateButton(text, false, Theme.TEXT, S(34), w > 0 ? S(w) : 0);
-            b.BackColor = Theme.SURFACE;
-            b.Font = Theme.FontLabel(9.5f);
-            b.Padding = new Padding(S(4), 0, S(4), 0);
-            b.Margin = new Padding(S(1), S(3), S(1), S(3));
-            b.TabStop = false;
-            b.AccessibleName = tip;
+            var b = new OfficeButton(glyph, label, tip, kind);
             b.Click += (s, e) => act();
             _tips.SetToolTip(b, tip);
             if (format) _formatControls.Add(b);
             return b;
         }
 
-        private Button MenuTb(string text, string tip, Func<ToolStripItem[]> items, int w = 0, bool format = false)
+        private OfficeButton MenuTb(string? glyph, string label, string tip, Func<ToolStripItem[]> items, OfficeButtonKind kind = OfficeButtonKind.Small, bool format = false)
         {
-            Button? b = null;
-            b = Tb(text + "  ▾", tip, () => ShowMenu(b!, items()), w, format);
+            OfficeButton? b = null;
+            b = Tb(glyph, label, tip, () => ShowMenu(b!, items()), kind, format);
+            b.DropDown = true;
             return b;
         }
 
         /// <summary>Tombol yang aktif untuk elemen apa pun yang dipilih (teks, gambar, bentuk).</summary>
-        private Button AnyKind(Button b) { _anyKindControls.Add(b); return b; }
-
-        private static Control Sep() => new Panel { Width = 1, Height = S(26), BackColor = Theme.LINE, Margin = new Padding(S(5), S(7), S(5), 0) };
+        private OfficeButton AnyKind(OfficeButton b) { _anyKindControls.Add(b); return b; }
 
         private void ShowMenu(Control anchor, ToolStripItem[] items)
         {
@@ -199,49 +192,28 @@ namespace DepupOfficeDesktop.Forms
             (SlideLayout.TitleOnly, "Hanya judul"), (SlideLayout.Section, "Bagian"), (SlideLayout.Blank, "Kosong"),
         };
 
+        /// <summary>Aksen PowerPoint (sama dengan tile Presentasi di beranda).</summary>
+        internal static Color PptAccent => OfficeColors.Accent(OfficeApp.PowerPoint);
+
+        private OfficeRibbon _ribbon = null!;
+        private OfficeStatusBar _statusBar = null!;
+
         private void BuildUi()
         {
-            // ---- bilah atas
-            var top = new Panel { Dock = DockStyle.Top, Height = S(60), BackColor = Theme.BG };
-            var back = Theme.CreateButton("←  Kembali", false, Theme.TEXT, S(40), S(120));
-            back.BackColor = Theme.SURFACE;
-            back.Location = new Point(S(16), S(10));
-            back.Click += (s, e) => Close();
-            _title = new Label { AutoSize = true, Font = Theme.FontHead(13f), ForeColor = Theme.TEXT, Location = new Point(S(150), S(18)), UseMnemonic = false };
-            var right = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = new Padding(0, S(10), S(16), 0), BackColor = Theme.BG };
-            Button TopBtn(string text, string tip, bool primary, Action act, int w = 0)
-            {
-                var b = Theme.CreateButton(text, primary, Theme.ACCENT, S(40), w > 0 ? S(w) : 0);
-                if (!primary) { b.BackColor = Theme.SURFACE; b.ForeColor = Theme.TEXT; }
-                if (text.Length == 1) { b.Padding = Padding.Empty; b.Font = new Font("Segoe UI Symbol", 12f); }
-                b.Margin = new Padding(S(4), 0, S(4), 0);
-                b.AccessibleName = tip;
-                b.Click += (s, e) => act();
-                _tips.SetToolTip(b, tip);
-                return b;
-            }
-            right.Controls.AddRange(new Control[]
-            {
-                TopBtn("↩", "Urungkan (Ctrl+Z)", false, Undo, 44),
-                TopBtn("↪", "Ulangi (Ctrl+Y)", false, Redo, 44),
-                TopBtn("Putar", "Putar dari awal (F5) — Shift+F5 dari slide ini", false, () => Play(false)),
-                TopBtn("Ekspor PDF", "Simpan semua slide sebagai PDF", false, ExportPdf),
-                TopBtn("Simpan Sebagai…", "Simpan ke berkas lain (Ctrl+Shift+S)", false, () => SaveAs()),
-                TopBtn("Simpan", "Simpan (Ctrl+S)", true, () => Save(), 110),
-            });
-            top.Controls.AddRange(new Control[] { back, _title, right });
+            // ---- bilah judul gaya PowerPoint
+            _title = new Label { AutoSize = true, Font = Theme.FontHead(12f), ForeColor = Theme.TEXT, UseMnemonic = false };
+            var top = new OfficeHeader(OfficeApp.PowerPoint, _title, Close);
+            top.AddQuick("save", "Simpan (Ctrl+S)", () => Save());
+            top.AddQuick("undo", "Urungkan (Ctrl+Z)", Undo);
+            top.AddQuick("redo", "Ulangi (Ctrl+Y)", Redo);
+            top.AddAction("Putar", "Putar dari awal (F5) — Shift+F5 dari slide ini", false, () => Play(false));
+            top.AddAction("Simpan", "Simpan (Ctrl+S)", true, () => Save());
 
-            // ---- pita (membungkus ke baris kedua saat jendela sempit)
-            var ribbon = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top, BackColor = Theme.SURFACE, WrapContents = true, AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(S(10), S(4), S(10), S(4))
-            };
-            _font = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(124), Font = Theme.FontBody(9.5f), Margin = new Padding(S(2), S(7), S(4), 0) };
+            _font = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(140), Font = Theme.FontBody(9f), FlatStyle = FlatStyle.System, AccessibleName = "Jenis huruf" };
             _font.Items.AddRange(new object[] { "Segoe UI", "Calibri", "Arial", "Georgia", "Times New Roman", "Cambria", "Verdana", "Tahoma", "Century Gothic", "Trebuchet MS", "Courier New" });
             _font.SelectionChangeCommitted += (s, e) => { if (_font.SelectedItem is string f) Format(i => i.Font = f); };
             _font.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter && _font.Text.Trim().Length > 0) { e.SuppressKeyPress = true; var f = _font.Text.Trim(); Format(i => i.Font = f); _canvas.Focus(); } };
-            _size = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(58), Font = Theme.FontBody(9.5f), Margin = new Padding(S(2), S(7), S(4), 0) };
+            _size = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(54), Font = Theme.FontBody(9f), FlatStyle = FlatStyle.System, AccessibleName = "Ukuran huruf" };
             _size.Items.AddRange(new object[] { "10", "12", "14", "16", "18", "20", "24", "28", "32", "36", "40", "44", "48", "54", "60", "72", "96" });
             void ApplySize()
             {
@@ -250,56 +222,10 @@ namespace DepupOfficeDesktop.Forms
             }
             _size.SelectionChangeCommitted += (s, e) => BeginInvoke(new Action(ApplySize));
             _size.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; ApplySize(); _canvas.Focus(); } };
-            _formatControls.Add(_font); _formatControls.Add(_size);
 
-            Button Toggle(string key, string text, string tip, Func<SlideItem, bool> get, Action<SlideItem, bool> set)
-            {
-                var b = Tb(text, tip, () => { if (Sel is { HasText: true } it) { bool v = !get(it); Format(i => set(i, v)); } }, 36, true);
-                _toggles[key] = b;
-                return b;
-            }
-
-            ribbon.Controls.AddRange(new Control[]
-            {
-                MenuTb("Slide baru", "Tambah slide (Ctrl+M)", () => Layouts.Select(l => (ToolStripItem)Item(l.name, () => AddSlide(l.layout))).ToArray()),
-                MenuTb("Tata letak", "Ganti tata letak slide ini (teks tetap)", () => Layouts.Select(l => (ToolStripItem)Item(l.name, () => ApplyLayout(l.layout))).ToArray()),
-                Tb("Duplikat", "Duplikat slide", DuplicateSlide),
-                Sep(),
-                Tb("Teks", "Sisipkan kotak teks", InsertText),
-                Tb("Gambar", "Sisipkan gambar (atau seret / tempel Ctrl+V)", InsertImageDialog),
-                MenuTb("Bentuk", "Sisipkan bentuk", () => new ToolStripItem[]
-                {
-                    Item("Persegi", () => InsertShape(SlideShape.Rect)), Item("Persegi bulat", () => InsertShape(SlideShape.RoundRect)),
-                    Item("Lingkaran", () => InsertShape(SlideShape.Ellipse)), Item("Segitiga", () => InsertShape(SlideShape.Triangle)),
-                    Item("Panah", () => InsertShape(SlideShape.Arrow)),
-                }),
-                Sep(),
-                _font, _size,
-                Toggle("b", "B", "Tebal (Ctrl+B)", i => i.Bold, (i, v) => i.Bold = v),
-                Toggle("i", "I", "Miring (Ctrl+I)", i => i.Italic, (i, v) => i.Italic = v),
-                Toggle("u", "U", "Garis bawah (Ctrl+U)", i => i.Underline, (i, v) => i.Underline = v),
-                MenuTb("A", "Warna teks", () => ColorItems(c => Format(i => i.Color = c), false), 0, true),
-                Sep(),
-                Tb("⯇", "Rata kiri", () => Format(i => i.Align = 0), 36, true),
-                Tb("≡", "Rata tengah", () => Format(i => i.Align = 1), 36, true),
-                Tb("⯈", "Rata kanan", () => Format(i => i.Align = 2), 36, true),
-                Toggle("bul", "•≡", "Daftar poin", i => i.Bullets, (i, v) => i.Bullets = v),
-                Sep(),
-                AnyKind(MenuTb("Isi", "Warna isi kotak / bentuk", () => ColorItems(c => Format(i => i.Fill = c, anyKind: true), true))),
-                AnyKind(MenuTb("Garis", "Warna garis tepi", () => ColorItems(c => Format(i => i.Line = c, anyKind: true), true))),
-                AnyKind(MenuTb("Susun", "Urutan tumpukan", () => new ToolStripItem[]
-                {
-                    Item("Ke paling depan", () => Arrange(int.MaxValue)), Item("Maju satu", () => Arrange(1)),
-                    Item("Mundur satu", () => Arrange(-1)), Item("Ke paling belakang", () => Arrange(int.MinValue)),
-                })),
-                Sep(),
-                MenuTb("Tema", "Tema presentasi (semua slide)", () => DeckTheme.All.Select((t, i) =>
-                    (ToolStripItem)Item(t.Name, () => Commit(() => _deck.ApplyTheme(i), structural: true), i == _deck.ThemeIndex, Swatch(t.Bg))).ToArray()),
-                MenuTb("Latar", "Warna latar slide", () => ColorItems(c => Commit(() => Cur.Background = c), false)
-                    .Append(new ToolStripSeparator())
-                    .Append(Item("Terapkan latar ini ke semua slide", () => { var c = Cur.Background; Commit(() => _deck.Slides.ForEach(s => s.Background = c), structural: true); }))
-                    .ToArray()),
-            });
+            _ribbon = new OfficeRibbon(OfficeApp.PowerPoint, new[] { "Beranda", "Sisipkan", "Desain", "Peragaan Slide" }, BuildRibbonTab);
+            _ribbon.FileMenuRequested += _ => ShowFileMenu();
+            _ribbon.TabChanged += _ => UpdateRibbon();
 
             // ---- daftar slide
             var left = new Panel { Dock = DockStyle.Left, Width = S(StripWidth), BackColor = Theme.SURFACE };
@@ -311,7 +237,7 @@ namespace DepupOfficeDesktop.Forms
             _strip.Padding = new Padding(S(6), S(8), S(6), S(8));
             Theme.DarkScrollbars(_strip);
             var addHost = new Panel { Dock = DockStyle.Bottom, Height = S(56), BackColor = Theme.SURFACE, Padding = new Padding(S(12), S(8), S(12), S(8)) };
-            var add = Theme.CreateButton("+  Slide baru", false, Theme.ACCENT, S(40));
+            var add = Theme.CreateButton("+  Slide baru", false, PptAccent, S(40));
             add.Dock = DockStyle.Fill;
             add.Click += (s, e) => AddSlide(SlideLayout.TitleContent);
             _tips.SetToolTip(add, "Slide judul & isi (Ctrl+M)");
@@ -322,11 +248,9 @@ namespace DepupOfficeDesktop.Forms
             left.Controls.Add(divider);
 
             // ---- status
-            var status = new Panel { Dock = DockStyle.Bottom, Height = S(30), BackColor = Theme.SURFACE };
-            _status = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(16), 0, 0, 0), Font = Theme.FontBody(9f), ForeColor = Theme.MUTED, UseMnemonic = false, AutoEllipsis = true };
-            _statusRight = new Label { Dock = DockStyle.Right, Width = S(260), TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, S(16), 0), Font = Theme.FontBody(9f), ForeColor = Theme.MUTED, UseMnemonic = false };
-            status.Controls.Add(_status);
-            status.Controls.Add(_statusRight);
+            _statusBar = new OfficeStatusBar(OfficeApp.PowerPoint, zoom: false);
+            _status = _statusBar.LeftLabel;
+            _statusRight = _statusBar.RightLabel;
 
             // ---- kanvas
             _canvas.Dock = DockStyle.Fill;
@@ -346,10 +270,125 @@ namespace DepupOfficeDesktop.Forms
 
             Controls.Add(_canvas);
             Controls.Add(left);
-            Controls.Add(status);
-            Controls.Add(ribbon);
+            Controls.Add(_statusBar);
+            Controls.Add(_ribbon);
             Controls.Add(top);
         }
+
+        private ToolStripItem[] LayoutItems(Action<SlideLayout> act) => Layouts.Select(l => (ToolStripItem)Item(l.name, () => act(l.layout))).ToArray();
+
+        private ToolStripItem[] ShapeItems() => new ToolStripItem[]
+        {
+            Item("Persegi", () => InsertShape(SlideShape.Rect)), Item("Persegi bulat", () => InsertShape(SlideShape.RoundRect)),
+            Item("Lingkaran", () => InsertShape(SlideShape.Ellipse)), Item("Segitiga", () => InsertShape(SlideShape.Triangle)),
+            Item("Panah", () => InsertShape(SlideShape.Arrow)),
+        };
+
+        private ToolStripItem[] ThemeItems() => DeckTheme.All.Select((t, i) =>
+            (ToolStripItem)Item(t.Name, () => Commit(() => _deck.ApplyTheme(i), structural: true), i == _deck.ThemeIndex, Swatch(t.Bg))).ToArray();
+
+        private ToolStripItem[] BackgroundItems() => ColorItems(c => Commit(() => Cur.Background = c), false)
+            .Append(new ToolStripSeparator())
+            .Append(Item("Terapkan latar ini ke semua slide", () => { var c = Cur.Background; Commit(() => _deck.Slides.ForEach(s => s.Background = c), structural: true); }))
+            .ToArray();
+
+        private void BuildRibbonTab(int tab, OfficeRibbonPage page)
+        {
+            OfficeButton Toggle(string key, string glyph, string tip, Func<SlideItem, bool> get, Action<SlideItem, bool> set)
+            {
+                var b = Tb(glyph, "", tip, () => { if ((_editItem ?? Sel) is { HasText: true } it) { bool v = !get(it); Format(i => set(i, v)); } }, OfficeButtonKind.Icon, true);
+                _toggles[key] = b;
+                return b;
+            }
+            switch (tab)
+            {
+                case 0:   // Beranda
+                    page.Group("Papan Klip")
+                        .Large(Tb("paste", "Tempel", "Tempel (Ctrl+V)", Paste, OfficeButtonKind.Large))
+                        .Stack(AnyKind(Tb("cut", "Potong", "Potong (Ctrl+X)", () => CopySelected(true))),
+                               AnyKind(Tb("copy", "Salin", "Salin (Ctrl+C)", () => CopySelected(false))),
+                               AnyKind(Tb("duplicate", "Duplikat", "Duplikat elemen (Ctrl+D)", DuplicateSelected)));
+                    page.Group("Slide")
+                        .Large(MenuTb("slide_new", "Slide\nBaru", "Tambah slide (Ctrl+M)", () => LayoutItems(AddSlide), OfficeButtonKind.Large))
+                        .Stack(MenuTb("layout", "Tata letak", "Ganti tata letak slide ini (teks tetap)", () => LayoutItems(ApplyLayout)),
+                               Tb("duplicate", "Duplikat slide", "Duplikat slide", DuplicateSlide),
+                               Tb("trash", "Hapus slide", "Hapus slide ini", DeleteSlide));
+                    page.Group("Font").Rows(
+                        new Control[] { _font, _size },
+                        new Control[]
+                        {
+                            Toggle("b", "bold", "Tebal (Ctrl+B)", i => i.Bold, (i, v) => i.Bold = v),
+                            Toggle("i", "italic", "Miring (Ctrl+I)", i => i.Italic, (i, v) => i.Italic = v),
+                            Toggle("u", "underline", "Garis bawah (Ctrl+U)", i => i.Underline, (i, v) => i.Underline = v),
+                            _colorBtn = MenuTb("font_color", "", "Warna teks", () => ColorItems(c => Format(i => i.Color = c), false), OfficeButtonKind.Icon, true),
+                        });
+                    page.Group("Paragraf").Rows(
+                        new Control[]
+                        {
+                            Toggle("bul", "list_bullet", "Daftar poin", i => i.Bullets, (i, v) => i.Bullets = v),
+                        },
+                        new Control[]
+                        {
+                            _alignBtns[0] = Tb("align_left", "", "Rata kiri", () => Format(i => i.Align = 0), OfficeButtonKind.Icon, true),
+                            _alignBtns[1] = Tb("align_center", "", "Rata tengah", () => Format(i => i.Align = 1), OfficeButtonKind.Icon, true),
+                            _alignBtns[2] = Tb("align_right", "", "Rata kanan", () => Format(i => i.Align = 2), OfficeButtonKind.Icon, true),
+                        });
+                    page.Group("Menggambar")
+                        .Large(MenuTb("shape", "Bentuk", "Sisipkan bentuk", ShapeItems, OfficeButtonKind.Large))
+                        .Stack(AnyKind(MenuTb("fill", "Isi bentuk", "Warna isi kotak / bentuk", () => ColorItems(c => Format(i => i.Fill = c, anyKind: true), true))),
+                               AnyKind(MenuTb("outline", "Garis bentuk", "Warna garis tepi", () => ColorItems(c => Format(i => i.Line = c, anyKind: true), true))),
+                               AnyKind(MenuTb("arrange", "Susun", "Urutan tumpukan", () => new ToolStripItem[]
+                               {
+                                   Item("Ke paling depan", () => Arrange(int.MaxValue)), Item("Maju satu", () => Arrange(1)),
+                                   Item("Mundur satu", () => Arrange(-1)), Item("Ke paling belakang", () => Arrange(int.MinValue)),
+                               })));
+                    break;
+                case 1:   // Sisipkan
+                    page.Group("Slide").Large(MenuTb("slide_new", "Slide\nBaru", "Tambah slide (Ctrl+M)", () => LayoutItems(AddSlide), OfficeButtonKind.Large));
+                    page.Group("Gambar").Large(Tb("image", "Gambar", "Sisipkan gambar (atau seret / tempel Ctrl+V)", InsertImageDialog, OfficeButtonKind.Large));
+                    page.Group("Ilustrasi").Large(MenuTb("shape", "Bentuk", "Sisipkan bentuk", ShapeItems, OfficeButtonKind.Large));
+                    page.Group("Teks").Large(Tb("textbox", "Kotak\nTeks", "Sisipkan kotak teks", InsertText, OfficeButtonKind.Large));
+                    break;
+                case 2:   // Desain
+                    var themes = page.Group("Tema");
+                    for (int i = 0; i < DeckTheme.All.Length; i++)
+                    {
+                        int k = i;
+                        var t = DeckTheme.All[i];
+                        var b = Tb("theme", t.Name, "Tema " + t.Name, () => Commit(() => _deck.ApplyTheme(k), structural: true), OfficeButtonKind.Large);
+                        _themeBtns.Add(b);
+                        themes.Large(b);
+                    }
+                    page.Group("Sesuaikan")
+                        .Large(MenuTb("background", "Format\nLatar", "Warna latar slide", BackgroundItems, OfficeButtonKind.Large));
+                    break;
+                default:  // Peragaan Slide
+                    page.Group("Mulai Peragaan Slide")
+                        .Large(Tb("slideshow", "Dari\nAwal", "Putar dari awal (F5)", () => Play(false), OfficeButtonKind.Large))
+                        .Large(Tb("play_from", "Dari Slide\nSaat Ini", "Putar dari slide ini (Shift+F5)", () => Play(true), OfficeButtonKind.Large));
+                    page.Group("Ekspor").Large(Tb("pdf", "Ekspor\nPDF", "Simpan semua slide sebagai PDF", ExportPdf, OfficeButtonKind.Large));
+                    break;
+            }
+        }
+
+        private OfficeButton? _colorBtn;
+        private readonly OfficeButton[] _alignBtns = new OfficeButton[3];
+        private readonly List<OfficeButton> _themeBtns = new();
+
+        private void ShowFileMenu()
+        {
+            var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
+            m.Items.Add("Simpan\tCtrl+S", DepupIcons.Render("download", S(18), Theme.TEXT), (s, e) => Save());
+            m.Items.Add("Simpan Sebagai…\tCtrl+Shift+S", null, (s, e) => SaveAs());
+            m.Items.Add("Ekspor PDF…", DepupIcons.Render("pdf", S(18), Theme.TEXT), (s, e) => ExportPdf());
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Putar dari awal\tF5", DepupIcons.Render("play", S(18), Theme.TEXT), (s, e) => Play(false));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Tutup", DepupIcons.Render("close", S(18), Theme.TEXT), (s, e) => Close());
+            _ribbon.ShowFileMenu(m);
+        }
+
+
 
         private readonly List<Control> _anyKindControls = new();
 
@@ -386,7 +425,7 @@ namespace DepupOfficeDesktop.Forms
                 _ => "Kotak teks dipilih · klik dua kali atau mulai mengetik untuk menyunting",
             };
             _status.Text = what;
-            _statusRight.Text = $"Tema {_deck.Theme.Name}   ·   Slide {_cur + 1} dari {_deck.Slides.Count}";
+            _statusBar.RightText = $"Slide {_cur + 1} dari {_deck.Slides.Count}     Tema {_deck.Theme.Name}";
         }
 
         private void UpdateRibbon()
@@ -401,7 +440,10 @@ namespace DepupOfficeDesktop.Forms
                 if (!_size.Focused) _size.Text = it!.Size.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
             }
             else { _font.Text = ""; _size.Text = ""; }
-            void Mark(string key, bool on) { if (_toggles.TryGetValue(key, out var b)) b.BackColor = on ? Theme.BLUE_BG : Theme.SURFACE; }
+            void Mark(string key, bool on) { if (_toggles.TryGetValue(key, out var b)) b.Checked = on; }
+            for (int a = 0; a < 3; a++) if (_alignBtns[a] != null) _alignBtns[a].Checked = text && it!.Align == a;
+            if (_colorBtn != null) _colorBtn.Swatch = text ? it!.Color : null;
+            for (int t = 0; t < _themeBtns.Count; t++) _themeBtns[t].Checked = t == _deck.ThemeIndex;
             Mark("b", text && it!.Bold); Mark("i", text && it!.Italic); Mark("u", text && it!.Underline); Mark("bul", text && it!.Bullets);
         }
 
@@ -837,20 +879,20 @@ namespace DepupOfficeDesktop.Forms
             if (_hover >= 0 && _hover != _sel && _hover < Cur.Items.Count && _drag == DragMode.None)
             {
                 var hb = ToScreen(Cur.Items[_hover].Box);
-                using var hp = new Pen(Color.FromArgb(140, Theme.ACCENT), 1f);
+                using var hp = new Pen(Color.FromArgb(140, PptAccent), 1f);
                 g.DrawRectangle(hp, hb.X, hb.Y, hb.Width, hb.Height);
             }
             if (Sel is { } it)
             {
                 var b = ToScreen(it.Box);
-                using var pen = new Pen(Theme.ACCENT, Math.Max(1.5f, Theme.Scale * 1.5f));
+                using var pen = new Pen(PptAccent, Math.Max(1.5f, Theme.Scale * 1.5f));
                 if (_editor != null) pen.DashStyle = DashStyle.Dash;
                 g.DrawRectangle(pen, b.X, b.Y, b.Width, b.Height);
                 if (_editor == null)
                 {
                     float hs = S(4);
                     using var fill = new SolidBrush(Color.White);
-                    using var hpen = new Pen(Theme.ACCENT, 1.5f);
+                    using var hpen = new Pen(PptAccent, 1.5f);
                     foreach (var p in HandlePoints(b))
                     {
                         g.FillEllipse(fill, p.X - hs, p.Y - hs, hs * 2, hs * 2);
@@ -1337,12 +1379,12 @@ namespace DepupOfficeDesktop.Forms
                 g.Clear(Theme.SURFACE);
                 var img = new Rectangle(S(30), S(6), ImageWidth, _imageHeight);
                 TextRenderer.DrawText(g, (Index + 1).ToString(), Theme.FontLabel(9f), new Rectangle(0, S(6), S(22), S(20)),
-                    _selected ? Theme.ACCENT : Theme.MUTED, TextFormatFlags.Right | TextFormatFlags.NoPadding);
+                    _selected ? PptAccent : Theme.MUTED, TextFormatFlags.Right | TextFormatFlags.NoPadding);
                 if (Image != null) g.DrawImage(Image, img);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 if (_selected)
                 {
-                    using var pen = new Pen(Theme.ACCENT, S(2) + 0.5f);
+                    using var pen = new Pen(PptAccent, S(2) + 0.5f);
                     g.DrawRectangle(pen, img.X - 1, img.Y - 1, img.Width + 1, img.Height + 1);
                 }
                 else
@@ -1351,7 +1393,7 @@ namespace DepupOfficeDesktop.Forms
                     g.DrawRectangle(pen, img.X - 1, img.Y - 1, img.Width + 1, img.Height + 1);
                 }
                 if (Focused && ShowFocusCues)
-                    using (var fp = new Pen(Theme.ACCENT, 1f) { DashStyle = DashStyle.Dot }) g.DrawRectangle(fp, 1, 1, Width - 3, Height - 3);
+                    using (var fp = new Pen(PptAccent, 1f) { DashStyle = DashStyle.Dot }) g.DrawRectangle(fp, 1, 1, Width - 3, Height - 3);
             }
         }
     }

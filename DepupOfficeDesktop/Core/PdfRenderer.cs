@@ -230,7 +230,8 @@ namespace DepupOfficeDesktop.Core
             {
                 DestinationWidth = (uint)Math.Max(1, Math.Round(w / dip)),
                 DestinationHeight = (uint)Math.Max(1, Math.Round(h / dip)),
-                BackgroundColor = global::Microsoft.UI.Colors.White
+                // kertas putih buram: tanpa ini halaman tanpa latar ter-render transparan (hitam di JPG, kosong bagi OCR)
+                BackgroundColor = global::Windows.UI.Color.FromArgb(255, 255, 255, 255)
             };
 
             using var ras = new WinStreams.InMemoryRandomAccessStream();

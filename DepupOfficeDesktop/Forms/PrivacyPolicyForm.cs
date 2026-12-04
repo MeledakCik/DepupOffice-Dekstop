@@ -220,15 +220,7 @@ namespace DepupOfficeDesktop.Forms
 
         private static void OpenInDefaultBrowser(string url)
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = url,
-                    UseShellExecute = true
-                });
-            }
-            catch { }
+            ShellOpen.Open(url);
         }
     }
 }

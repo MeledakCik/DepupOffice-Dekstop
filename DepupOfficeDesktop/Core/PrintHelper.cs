@@ -60,10 +60,14 @@ namespace DepupOfficeDesktop.Core
         /// mengikuti isi, dipecah per halaman dengan judul kolom diulang. <paramref name="boldRows"/> = baris tebal (judul kolom).
         /// </summary>
         public static void PrintSpreadsheet(Form owner, string title, IReadOnlyList<IReadOnlyList<string>> grid, ISet<int>? boldRows = null)
+            => PrintSpreadsheet(owner, title, SheetLayout.FromRows(title, grid, boldRows));
+
+        /// <summary>Cetak grid tata letak yang sudah jadi (editor Sheet: sama persis dengan Mode Dokumen).</summary>
+        public static void PrintSpreadsheet(Form owner, string title, SheetLayout.Grid grid, bool gridlines = true)
         {
             try
             {
-                var doc = new SheetLayout.Doc(title, new[] { SheetLayout.FromRows(title, grid, boldRows) });
+                var doc = new SheetLayout.Doc(title, new[] { grid }) { Gridlines = gridlines };
                 PrintSheetForm.Show(owner, new SheetPrintSource(doc), title);
             }
             catch (Exception ex)

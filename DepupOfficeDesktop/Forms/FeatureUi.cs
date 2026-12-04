@@ -272,8 +272,8 @@ namespace DepupOfficeDesktop.Forms
             d.Add(pb);
             if (savedPath != null)
             {
-                d.Action("Buka Folder", false, () => { try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{savedPath}\""); } catch { } }, Theme.TEXT);
-                d.Action("Buka Gambar", true, () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(savedPath) { UseShellExecute = true }); } catch { } });
+                d.Action("Buka Folder", false, () => ShellOpen.Reveal(savedPath), Theme.TEXT);
+                d.Action("Buka Gambar", true, () => ShellOpen.Open(savedPath));
             }
             d.Action("Tutup", savedPath == null, d.Close, Theme.TEXT);
             d.ShowDialog(owner);

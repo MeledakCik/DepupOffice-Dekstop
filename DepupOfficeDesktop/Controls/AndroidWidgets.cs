@@ -65,6 +65,10 @@ namespace DepupOfficeDesktop.Controls
             Size = new Size(S(40), S(40));
         }
 
+        /// <summary>Lingkaran isian tetap (mis. status aktif: catatan disematkan = PRIMARY_C). Null = hanya saat disorot.</summary>
+        public Color? Fill { get => _fill; set { _fill = value; Invalidate(); } }
+        private Color? _fill;
+
         public void SetIcon(string icon, Color color, string label)
         {
             _icon = icon; _color = color; AccessibleName = label;
@@ -85,7 +89,9 @@ namespace DepupOfficeDesktop.Controls
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
-            if (Hot || Down)
+            if (_fill is { } fill && !Down)
+                using (var b = new SolidBrush(fill)) g.FillEllipse(b, r);
+            else if (Hot || Down)
                 using (var b = new SolidBrush(Down ? Theme.SURFACE3 : Theme.SURFACE2)) g.FillEllipse(b, r);
             if (Focused && ShowFocusCues)
                 using (var p = new Pen(Theme.ACCENT, Math.Max(1.5f, 2f * Theme.Scale))) g.DrawEllipse(p, Rectangle.Inflate(r, -1, -1));

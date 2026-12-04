@@ -23,7 +23,10 @@ namespace DepupOfficeDesktop.Core
             IReadOnlyList<IReadOnlyList<string>> rows,
             ISet<int>? boldRows = null,
             int columnCount = 0,
-            IReadOnlyDictionary<(int Row, int Column), (string Expression, double Value)>? formulas = null)
+            IReadOnlyDictionary<(int Row, int Column), (string Expression, object? Value)>? formulas = null,
+            IReadOnlyDictionary<int, float>? colWidths = null,
+            IReadOnlyList<CellRange>? merges = null,
+            Func<int, int, SheetStyle?>? styleOf = null)
         {
             boldRows ??= new HashSet<int> { 0 };
             string safeName = string.IsNullOrWhiteSpace(sheetName) ? "Sheet1" : sheetName.Trim();
@@ -48,8 +51,11 @@ namespace DepupOfficeDesktop.Core
             Put("_rels/.rels", RootRels());
             Put("xl/workbook.xml", Workbook(safeName));
             Put("xl/_rels/workbook.xml.rels", WorkbookRels());
-            Put("xl/styles.xml", Styles());
-            Put("xl/worksheets/sheet1.xml", Worksheet(rows, boldRows, cols, formulas));
+            // lembar ditulis dulu: gaya (font/isi/xf) dikumpulkan sesuai kebutuhan, lalu styles.xml
+            var styles = new StyleBook();
+            string sheetXml = Worksheet(rows, boldRows, cols, formulas, colWidths, merges, styleOf, styles);
+            Put("xl/styles.xml", styles.Xml());
+            Put("xl/worksheets/sheet1.xml", sheetXml);
         }
 
         private static string ContentTypes() => XML +
@@ -78,35 +84,91 @@ namespace DepupOfficeDesktop.Core
             "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>" +
             "</Relationships>";
 
-        private static string Styles() => XML +
-            "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
-            "<fonts count=\"2\">" +
-            "<font><sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/></font>" +
-            "<font><b/><sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/></font>" +
-            "</fonts>" +
-            "<fills count=\"2\">" +
-            "<fill><patternFill patternType=\"none\"/></fill>" +
-            "<fill><patternFill patternType=\"gray125\"/></fill>" +
-            "</fills>" +
-            "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>" +
-            "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" +
-            "<cellXfs count=\"2\">" +
-            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>" +
-            "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/>" +
-            "</cellXfs>" +
-            "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
-            "</styleSheet>";
+        /// <summary>
+        /// Daftar gaya buku kerja (Android XlsxWriter.Styles): font, isi, dan xf dibuat sesuai kebutuhan. xf 0 = biasa,
+        /// xf 1 = tebal (seperti Android), gaya lain menyusul.
+        /// </summary>
+        private sealed class StyleBook
+        {
+            private readonly List<string> _fonts = new(), _fills = new(), _xfs = new();
+            private readonly Dictionary<string, int> _fontIdx = new(), _fillIdx = new(), _xfIdx = new();
+            private readonly Dictionary<SheetStyle, int> _styleIdx = new();
+
+            public StyleBook()
+            {
+                Font("<sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/>");
+                Font("<b/><sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/>");
+                Fill("<patternFill patternType=\"none\"/>");
+                Fill("<patternFill patternType=\"gray125\"/>");
+                Xf("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>");
+                Xf("<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/>");
+            }
+
+            private static int Get(List<string> list, Dictionary<string, int> idx, string x)
+            {
+                if (idx.TryGetValue(x, out int i)) return i;
+                list.Add(x); return idx[x] = list.Count - 1;
+            }
+            private int Font(string x) => Get(_fonts, _fontIdx, x);
+            private int Fill(string x) => Get(_fills, _fillIdx, x);
+            private int Xf(string x) => Get(_xfs, _xfIdx, x);
+
+            /// <summary>Indeks xf untuk gaya sel (0 = bawaan).</summary>
+            public int Of(SheetStyle st)
+            {
+                if (st.IsDefault) return 0;
+                if (_styleIdx.TryGetValue(st, out int known)) return known;
+                var f = new StringBuilder();
+                if (st.Bold) f.Append("<b/>");
+                if (st.Italic) f.Append("<i/>");
+                if (st.Strike) f.Append("<strike/>");
+                if (st.Underline) f.Append("<u/>");
+                f.Append("<sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/>");
+                int fontId = Font(f.ToString());
+                int fillId = st.Fill != 0 ? Fill($"<patternFill patternType=\"solid\"><fgColor rgb=\"FF{st.Fill & 0xFFFFFF:X6}\"/><bgColor indexed=\"64\"/></patternFill>") : 0;
+                string? h = st.Align switch { HAlign.LEFT => "left", HAlign.CENTER => "center", HAlign.RIGHT => "right", _ => null };
+                string align = h != null ? $"<alignment horizontal=\"{h}\" vertical=\"center\"/>" : "";
+                int xf = Xf($"<xf numFmtId=\"0\" fontId=\"{fontId}\" fillId=\"{fillId}\" borderId=\"0\" xfId=\"0\"" +
+                    (fontId != 0 ? " applyFont=\"1\"" : "") + (fillId != 0 ? " applyFill=\"1\"" : "") +
+                    (align.Length > 0 ? $" applyAlignment=\"1\">{align}</xf>" : "/>"));
+                return _styleIdx[st] = xf;
+            }
+
+            public string Xml() => XML +
+                "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
+                $"<fonts count=\"{_fonts.Count}\">" + string.Concat(_fonts.Select(x => $"<font>{x}</font>")) + "</fonts>" +
+                $"<fills count=\"{_fills.Count}\">" + string.Concat(_fills.Select(x => $"<fill>{x}</fill>")) + "</fills>" +
+                "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>" +
+                "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" +
+                $"<cellXfs count=\"{_xfs.Count}\">" + string.Concat(_xfs) + "</cellXfs>" +
+                "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
+                "</styleSheet>";
+        }
 
         private static string Worksheet(IReadOnlyList<IReadOnlyList<string>> rows, ISet<int> boldRows, int cols,
-            IReadOnlyDictionary<(int Row, int Column), (string Expression, double Value)>? formulas)
+            IReadOnlyDictionary<(int Row, int Column), (string Expression, object? Value)>? formulas,
+            IReadOnlyDictionary<int, float>? colWidths, IReadOnlyList<CellRange>? merges,
+            Func<int, int, SheetStyle?>? styleOf, StyleBook styles)
         {
+            var anchors = new HashSet<(int, int)>();
+            if (merges != null) foreach (var m in merges) if (!m.IsSingle) anchors.Add((m.Top, m.Left));
             var sb = new StringBuilder();
             sb.Append(XML).Append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
             if (rows.Count > 0)
                 sb.Append($"<dimension ref=\"A1:{ColumnName(cols - 1)}{rows.Count}\"/>");
 
             sb.Append("<cols>");
-            for (int c = 0; c < cols; c++)
+            if (colWidths != null)
+            {
+                // lebar dari editor (karakter Excel; 0 = disembunyikan) — sama dengan XlsxWriter.kt Android
+                for (int c = 0; c < cols; c++)
+                {
+                    float w = colWidths.TryGetValue(c, out float cw) ? cw : SheetUnits.DEFAULT_COL_W / SheetUnits.DP_PER_CHAR;
+                    if (w <= 0f) sb.Append($"<col min=\"{c + 1}\" max=\"{c + 1}\" width=\"0\" hidden=\"1\" customWidth=\"1\"/>");
+                    else sb.Append($"<col min=\"{c + 1}\" max=\"{c + 1}\" width=\"{TrimNumber(Math.Round(w * 100) / 100.0)}\" customWidth=\"1\"/>");
+                }
+            }
+            else for (int c = 0; c < cols; c++)
             {
                 int maxLen = 14;
                 if (rows.Count > 0)
@@ -126,14 +188,30 @@ namespace DepupOfficeDesktop.Core
                 for (int c = 0; c < cols; c++)
                 {
                     string raw = c < row.Count ? row[c] ?? "" : "";
-                    (string Expression, double Value) formula = default;
+                    (string Expression, object? Value) formula = default;
                     bool hasFormula = formulas?.TryGetValue((r, c), out formula) == true;
-                    if (raw.Length == 0 && !hasFormula) continue;
+                    bool anchor = anchors.Contains((r, c));
+                    bool styled = styleOf != null ? styleOf(r, c) is { IsDefault: false } : anchor;
+                    if (raw.Length == 0 && !hasFormula && !styled) continue;
                     string cellRef = $"{ColumnName(c)}{r + 1}";
-                    string style = bold ? " s=\"1\"" : "";
+                    // gaya sel editor (Android styleOf); tanpa itu: baris tebal, dan sel kiri-atas gabungan rata tengah
+                    SheetStyle st = styleOf != null ? styleOf(r, c) ?? SheetStyle.Default : new SheetStyle(Bold: bold);
+                    if (anchor && styleOf == null) st = st with { Align = HAlign.CENTER };
+                    int xf = styles.Of(st);
+                    string style = xf != 0 ? $" s=\"{xf}\"" : "";
+                    if (raw.Length == 0 && !hasFormula) { sb.Append($"<c r=\"{cellRef}\"{style}/>"); continue; }
                     if (hasFormula)
                     {
-                        sb.Append($"<c r=\"{cellRef}\"{style}><f>{Esc(formula.Expression!)}</f><v>{formula.Value.ToString(CultureInfo.InvariantCulture)}</v></c>");
+                        // rumus tetap rumus di Excel/Sheets; nilai tersimpan = hasil terakhir (sama dengan XlsxWriter.kt Android)
+                        string type = formula.Value switch { string => " t=\"str\"", bool => " t=\"b\"", _ => "" };
+                        sb.Append($"<c r=\"{cellRef}\"{style}{type}><f>{Esc(formula.Expression!)}</f>");
+                        switch (formula.Value)
+                        {
+                            case double d when !double.IsNaN(d) && !double.IsInfinity(d): sb.Append("<v>").Append(TrimNumber(d)).Append("</v>"); break;
+                            case string text: sb.Append("<v>").Append(Esc(text)).Append("</v>"); break;
+                            case bool b: sb.Append("<v>").Append(b ? "1" : "0").Append("</v>"); break;
+                        }
+                        sb.Append("</c>");
                         continue;
                     }
                     double? numeric = ParseNumber(raw);
@@ -144,7 +222,15 @@ namespace DepupOfficeDesktop.Core
                 }
                 sb.Append("</row>");
             }
-            sb.Append("</sheetData></worksheet>");
+            sb.Append("</sheetData>");
+            var ms = merges?.Where(m => !m.IsSingle).ToList();
+            if (ms is { Count: > 0 })
+            {
+                sb.Append($"<mergeCells count=\"{ms.Count}\">");
+                foreach (var m in ms) sb.Append($"<mergeCell ref=\"{m.Ref()}\"/>");
+                sb.Append("</mergeCells>");
+            }
+            sb.Append("</worksheet>");
             return sb.ToString();
         }
 
@@ -152,7 +238,7 @@ namespace DepupOfficeDesktop.Core
         {
             string s = raw.Trim();
             if (string.IsNullOrEmpty(s)) return null;
-            s = Regex.Replace(s, @"(?i)Rp|IDR", "").Replace("$", "").Replace("€", "").Trim();
+            s = Regex.Replace(s, @"(?i)\bRp\b|\bIDR\b", "").Replace("$", "").Replace("€", "").Trim();
             if (string.IsNullOrEmpty(s) || !s.Any(char.IsDigit)) return null;
             if (!Regex.IsMatch(s, @"^[+\-0-9.,\s]+$")) return null;
             string compact = Regex.Replace(s, @"\s+", "");
@@ -170,6 +256,15 @@ namespace DepupOfficeDesktop.Core
                 normalized = compact.Replace(".", "").Replace(",", "");
 
             return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
+        }
+
+        /// <summary>Teks rumus untuk berkas .xlsx (excelFormula Android): tanpa "=", nama fungsi kapital, AVG → AVERAGE, pemisah ";" → ",".</summary>
+        public static string ExcelFormula(string f)
+        {
+            string e = f.Trim();
+            if (e.StartsWith('=')) e = e[1..].Trim();
+            if (e.Contains('"')) return e;
+            return System.Text.RegularExpressions.Regex.Replace(e.ToUpperInvariant().Replace(';', ','), @"\bAVG\(", "AVERAGE(");
         }
 
         private static string TrimNumber(double v) => v.ToString("R", CultureInfo.InvariantCulture);

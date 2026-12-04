@@ -545,6 +545,41 @@ namespace DepupOfficeDesktop.Core
 
         // ------------------------------------------------------------------ teks halaman (untuk cari / ringkas)
 
+        /// <summary>
+        /// Teks per halaman: teks asli PDF bila ada (cepat &amp; persis), OCR Windows hanya untuk halaman hasil pindaian
+        /// (tanpa teks). Dipakai Cari isi berkas, Ringkas dokumen, dll.
+        /// </summary>
+        public static List<string> PageTexts(string pdfPath, int maxPages, Action<int, int>? progress = null)
+        {
+            PdfFile f;
+            List<PdfFile.Page> pages;
+            try
+            {
+                f = OpenPdf(pdfPath);
+                if (f.Encrypted && !f.CanExtract) return OcrPages(pdfPath, maxPages, progress);
+                pages = f.Pages();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { return OcrPages(pdfPath, maxPages, progress); }
+
+            int n = Math.Min(pages.Count, Math.Max(0, maxPages));
+            var texts = new List<string>(n);
+            for (int i = 0; i < n; i++)
+            {
+                progress?.Invoke(i + 1, n);
+                string t = "";
+                try { t = PdfLayout.ReadText(f, pages[i]); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                if (t.Count(c => !char.IsWhiteSpace(c)) < 20)
+                {
+                    // halaman pindaian / gambar: OCR halaman ini saja
+                    var bmp = PdfEngine.RenderPages(pdfPath, 1800, i, 1);
+                    try { if (bmp.Count > 0) t = PdfEngine.RunOcr(bmp[0]).Text; }
+                    finally { foreach (var b in bmp) b.Dispose(); }
+                }
+                texts.Add(t);
+            }
+            return texts;
+        }
+
         /// <summary>Teks per halaman lewat OCR Windows (maks. <paramref name="maxPages"/> halaman).</summary>
         public static List<string> OcrPages(string pdfPath, int maxPages, Action<int, int>? progress = null)
         {

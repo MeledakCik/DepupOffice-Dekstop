@@ -168,6 +168,7 @@ namespace DepupOfficeDesktop.Core
         public static Color SKY_BG => T("#E4EAF3", "#1E2631");
         public static Color TEAL => T("#35754C", "#8CC9A0");         // Excel
         public static Color TEAL_BG => T("#E3EEE6", "#1C2A21");
+        public static Color ON_TEAL => T("#FFFFFF", "#0A2915");
         public static Color INDIGO => T("#72539E", "#C2A9E6");       // Gambar / lain-lain
         public static Color INDIGO_BG => T("#ECE6F3", "#292230");
         public static Color AMBER => T("#8A4508", "#F6C35A");        // peringatan / brankas
@@ -378,8 +379,12 @@ namespace DepupOfficeDesktop.Core
             dlg.Scale(new SizeF(Scale, Scale));
         }
 
+        /// <summary>Hanya untuk uji: menerima setiap pesan singkat (toast) yang ditampilkan.</summary>
+        internal static Action<string>? ToastObserver;
+
         public static void Toast(Control? owner, string message)
         {
+            ToastObserver?.Invoke(message);
             Form? f = owner?.FindForm();
             if (f != null)
             {

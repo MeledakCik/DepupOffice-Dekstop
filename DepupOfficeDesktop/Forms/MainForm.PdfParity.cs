@@ -72,7 +72,7 @@ public partial class MainForm
         if (count == 0) { Theme.Toast(this, "Tidak ada gambar yang dapat disimpan."); return; }
         using var dialog = new Dlg("Ekspor gambar", $"{count} {description} tersimpan di folder Gambar.", 470);
         dialog.Action("Buka folder Gambar", true, () =>
-            Process.Start(new ProcessStartInfo(AppStorage.PicturesDir) { UseShellExecute = true }));
+            ShellOpen.Reveal(AppStorage.PicturesDir));
         dialog.Action("Tutup", false, dialog.Close, Theme.TEXT);
         dialog.ShowDialog(this);
         RenderCurrentTab(preserveScroll: true);

@@ -331,17 +331,30 @@ namespace DepupOfficeDesktop.Core
         public static byte[] EncodeJpeg(Bitmap bmp, int quality)
         {
             using var ms = new MemoryStream();
-            var encoder = ImageCodecInfo.GetImageDecoders().FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid);
-            if (encoder != null)
+            // JPEG tidak punya transparansi: piksel transparan (PNG logo/TTD, halaman tanpa latar) diratakan ke putih,
+            // bukan menjadi hitam seperti bawaan GDI+.
+            Bitmap? flat = null;
+            if (Image.IsAlphaPixelFormat(bmp.PixelFormat))
             {
-                using var ep = new EncoderParameters(1);
-                ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)Math.Clamp(quality, 10, 100));
-                bmp.Save(ms, encoder, ep);
+                flat = new Bitmap(bmp.Width, bmp.Height, PixelFormat.Format24bppRgb);
+                flat.SetResolution(bmp.HorizontalResolution, bmp.VerticalResolution);
+                using var g = Graphics.FromImage(flat);
+                g.Clear(Color.White);
+                g.DrawImageUnscaled(bmp, 0, 0);
             }
-            else
+            try
             {
-                bmp.Save(ms, ImageFormat.Jpeg);
+                var target = flat ?? bmp;
+                var encoder = ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid);
+                if (encoder != null)
+                {
+                    using var ep = new EncoderParameters(1);
+                    ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)Math.Clamp(quality, 10, 100));
+                    target.Save(ms, encoder, ep);
+                }
+                else target.Save(ms, ImageFormat.Jpeg);
             }
+            finally { flat?.Dispose(); }
             return ms.ToArray();
         }
 
@@ -569,7 +582,36 @@ namespace DepupOfficeDesktop.Core
 
         public static void TextToPdf(string content, string outPath)
         {
-            string[] allLines = content.Replace("\r\n", "\n").Split('\n');
+            string normalized = content.Replace("\r\n", "\n").Replace('\r', '\n');
+            // Huruf Latin (termasuk é, ñ, “ ” – —): PDF teks vektor A4 — tajam, bisa dipilih & dicari, ukurannya kecil.
+            if (normalized.All(c => c == '\n' || c == '?' || PdfCanvas.WinAnsi(c) != '?'))
+            {
+                string temp = Path.GetFullPath(outPath) + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    const float margin = 64f, size = 11.5f, leading = 1.45f;
+                    var canvas = new PdfCanvas();
+                    float maxW = PdfCanvas.A4W - margin * 2, bottom = PdfCanvas.A4H - margin;
+                    float y = margin + size;
+                    foreach (var line in normalized.Split('\n'))
+                    {
+                        if (line.Trim().Length == 0)
+                        {
+                            y += size * leading;
+                            if (y > bottom) { canvas.NewPage(); y = margin + size; }
+                            continue;
+                        }
+                        y = canvas.Paragraph(line.TrimEnd(), margin, y, maxW, size, Color.FromArgb(0x22, 0x22, 0x22),
+                            leading: leading, bottom: bottom, topOnNewPage: margin + size);
+                    }
+                    File.WriteAllBytes(temp, canvas.ToBytes());
+                    File.Move(temp, outPath, true);
+                    return;
+                }
+                finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
+            }
+            // aksara lain (Arab, Mandarin, emoji…): digambar sebagai halaman gambar agar tetap tampil
+            string[] allLines = normalized.Split('\n');
             const int linesPerPage = 42;
             var pageBitmaps = new List<Bitmap>();
             try
@@ -711,7 +753,8 @@ namespace DepupOfficeDesktop.Core
             var numbers = new List<string>();
 
             var dateRegex = new Regex(@"(?i)(\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4}|\d{1,2}\s+(jan|feb|mar|apr|mei|jun|jul|agu|sep|okt|nov|des)\w*\s+\d{2,4})");
-            var amountRegex = new Regex(@"(?i)(rp|idr)?\s*([\d.,]{4,15})");
+            // "Rp 2.500.000", "IDR 750000", "Rp1.250,50"; angka tanpa mata uang hanya bila berpemisah ribuan (bukan tahun/nomor)
+            var amountRegex = new Regex(@"(?i)\b(?:rp\.?|idr)\s*\d[\d.,]*\d|\b\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?\b");
             var numberRegex = new Regex(@"(?i)(pasal|nomor|no\.|no)\s*[:=]?\s*([\w./\-]+)");
 
             foreach (string l in lines)
@@ -724,8 +767,8 @@ namespace DepupOfficeDesktop.Core
                     l.Contains("total", StringComparison.OrdinalIgnoreCase) ||
                     l.Contains("biaya", StringComparison.OrdinalIgnoreCase))
                 {
-                    var am = amountRegex.Match(l);
-                    if (am.Success && !amounts.Contains(am.Value)) amounts.Add(am.Value);
+                    foreach (Match am in amountRegex.Matches(l))
+                        if (!amounts.Contains(am.Value.Trim())) amounts.Add(am.Value.Trim());
                 }
             }
             return new DocSummary(numbers.Take(4).ToList(), dates.Take(4).ToList(), amounts.Take(4).ToList(), lines.Take(5).ToList());

@@ -172,7 +172,7 @@ namespace DepupOfficeDesktop.Core
         {
             string s = raw.Trim();
             if (string.IsNullOrEmpty(s)) return null;
-            s = Regex.Replace(s, @"(?i)Rp|IDR", "").Replace("$", "").Replace("€", "").Trim();
+            s = Regex.Replace(s, @"(?i)\bRp\b|\bIDR\b", "").Replace("$", "").Replace("€", "").Trim();
             if (string.IsNullOrEmpty(s) || !s.Any(char.IsDigit)) return null;
             if (!Regex.IsMatch(s, @"^[+\-0-9.,\s]+$")) return null;
             string compact = Regex.Replace(s, @"\s+", "");

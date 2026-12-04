@@ -135,6 +135,10 @@ namespace DepupOfficeDesktop.Controls
             else
             {
                 Color baseCol = BackColor;
+                if (hot)
+                    baseCol = Theme.Luma(BackColor) > 0.6
+                        ? Theme.Mix(BackColor, Theme.ACCENT, 0.045)                       // kartu terang: rona biru tipis
+                        : Theme.Mix(BackColor, Color.White, Theme.Dark ? 0.06 : 0.10);   // kartu gelap / panel biru: sedikit lebih terang
                 if (Glass && Theme.Luma(BackColor) < 0.3)
                 {
                     using var lgb = new LinearGradientBrush(new Rectangle(0, -1, Width, Height + 2),
@@ -161,16 +165,16 @@ namespace DepupOfficeDesktop.Controls
             if (BorderThickness > 0 && (!GradientStart.HasValue || DashedBorder || custom || hot))
             {
                 Color border = BorderColor;
-                if (hot) border = Theme.ACCENT;
+                if (hot && !custom) border = Theme.Mix(BackColor, Theme.ACCENT, 0.35);   // garis tipis lembut saat disorot
                 else if (!custom && !DashedBorder && !Theme.Dark && !GradientStart.HasValue)
                     border = Theme.Mix(BackColor, BorderColor, 0.65);
-                using var pen = new Pen(border, hot ? Math.Max(1.5f, BorderThickness) : BorderThickness);
+                using var pen = new Pen(border, BorderThickness);
                 if (DashedBorder && !hot) pen.DashStyle = DashStyle.Dash;
                 g.DrawPath(pen, path);
             }
             else if (hot)
             {
-                using var pen = new Pen(Theme.ACCENT, 1.5f);
+                using var pen = new Pen(Color.FromArgb(70, 255, 255, 255), 1f);
                 g.DrawPath(pen, path);
             }
 
@@ -638,7 +642,9 @@ namespace DepupOfficeDesktop.Controls
         }
 
         private int IconZone => Theme.S(36);
-        private int ShortcutZone => string.IsNullOrEmpty(Shortcut) || Width < Theme.S(238) ? Theme.S(8) : Theme.S(58);
+        // zona kanan selebar chip pintasan yang sebenarnya (+ jarak), agar kolom isian tidak menutupi chip
+        private int ShortcutZone => string.IsNullOrEmpty(Shortcut) || Width < Theme.S(238) ? Theme.S(8)
+            : TextRenderer.MeasureText(Shortcut, Theme.FontMono(8f), new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width + Theme.S(36);
 
         protected override void OnLayout(LayoutEventArgs levent)
         {
@@ -885,6 +891,10 @@ namespace DepupOfficeDesktop.Controls
         public event Action<int>? SelectedChanged;
 
         public string[] Items { get => _items; set { _items = value ?? Array.Empty<string>(); Invalidate(); } }
+        /// <summary>Warna trek/ibu jari; null = gaya bawaan (SURFACE bergaris LINE, ibu jari INK).</summary>
+        public Color? TrackColor { get; set; }
+        public Color? ThumbColor { get; set; }
+        public Color? ThumbTextColor { get; set; }
         public int SelectedIndex
         {
             get => _sel;
@@ -937,8 +947,8 @@ namespace DepupOfficeDesktop.Controls
             // Android segmented: trek pil SURFACE bergaris LINE, ibu jari pil TINTA (INK) dengan teks ON_INK
             using (var track = Theme.RoundedRect(rect, rect.Height / 2))
             {
-                using (var b = new SolidBrush(Theme.SURFACE)) g.FillPath(b, track);
-                using (var lp = new Pen(Theme.LINE)) g.DrawPath(lp, track);
+                using (var b = new SolidBrush(TrackColor ?? Theme.SURFACE)) g.FillPath(b, track);
+                if (TrackColor == null) using (var lp = new Pen(Theme.LINE)) g.DrawPath(lp, track);
             }
             for (int i = 0; i < _items.Length; i++)
             {
@@ -946,7 +956,7 @@ namespace DepupOfficeDesktop.Controls
                 if (i == _sel)
                 {
                     using var thumb = Theme.RoundedRect(r, r.Height / 2);
-                    using var tb = new SolidBrush(Theme.INK);
+                    using var tb = new SolidBrush(ThumbColor ?? Theme.INK);
                     g.FillPath(tb, thumb);
                     if (Focused && ShowFocusCues)
                         using (var fp = new Pen(Theme.ACCENT, 2f)) g.DrawPath(fp, thumb);
@@ -954,10 +964,10 @@ namespace DepupOfficeDesktop.Controls
                 else if (i == _hover)
                 {
                     using var hp = Theme.RoundedRect(r, r.Height / 2);
-                    using var hb = new SolidBrush(Theme.SURFACE2);
+                    using var hb = new SolidBrush(TrackColor.HasValue ? Theme.LINE : Theme.SURFACE2);
                     g.FillPath(hb, hp);
                 }
-                TextRenderer.DrawText(g, _items[i], Font, r, i == _sel ? Theme.ON_INK : Theme.TEXT,
+                TextRenderer.DrawText(g, _items[i], Font, r, i == _sel ? (ThumbTextColor ?? Theme.ON_INK) : (TrackColor.HasValue ? Theme.MUTED : Theme.TEXT),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
             }
         }

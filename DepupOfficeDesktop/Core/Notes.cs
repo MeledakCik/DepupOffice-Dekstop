@@ -37,6 +37,10 @@ namespace DepupOfficeDesktop.Core
         public bool Pinned { get; set; }
         public long Created { get; }
         public long Updated { get; set; }
+        /// <summary>Format isi teks: [awal, akhir, gaya] — gaya bit <see cref="BOLD"/> / <see cref="ITALIC"/>. Kosong untuk daftar centang.</summary>
+        public List<int[]> Marks { get; set; } = new();
+
+        public const int BOLD = 1, ITALIC = 2;
 
         public Note(long id, long? created = null)
         {
@@ -51,6 +55,7 @@ namespace DepupOfficeDesktop.Core
         {
             var n = new Note(Id, Created) { Title = Title, Body = Body, Checklist = Checklist, Color = Color, Pinned = Pinned, Updated = Updated };
             n.Items.AddRange(Items.Select(i => i.Copy()));
+            n.Marks = Marks.Select(m => (int[])m.Clone()).ToList();
             return n;
         }
 
@@ -72,6 +77,7 @@ namespace DepupOfficeDesktop.Core
             foreach (var l in Body.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0)) Items.Add(ParseLine(l));
             if (Items.Count == 0) Items.Add(new NoteItem(""));
             Body = "";
+            Marks.Clear();
             Checklist = true;
         }
 
@@ -106,6 +112,114 @@ namespace DepupOfficeDesktop.Core
             var m = Box.Match(t);
             if (m.Success) return new NoteItem(t[(m.Index + m.Length)..].Trim(), !string.IsNullOrWhiteSpace(m.Groups[1].Value));
             return new NoteItem(Bullet.Replace(t, "", 1).Trim());
+        }
+    }
+
+    /// <summary>
+    /// Daftar otomatis di isi catatan (sama dengan NoteEditActivity Android): "- " / "* " di awal baris → "• ";
+    /// Enter di baris berpoin/bernomor ("1. ", "2) ") melanjutkan poin / nomor berikutnya; Enter di poin kosong mengakhiri daftar.
+    /// Semua fungsi murni: teks masuk (pemisah baris LF), suntingan keluar.
+    /// </summary>
+    public static class NoteText
+    {
+        public const string BULLET = "• ";
+        private static readonly Regex BulletLine = new(@"^(\s*)• (.*)$");
+        private static readonly Regex NumberLine = new(@"^(\s*)(\d{1,3})([.)]) (.*)$");
+        private static readonly Regex BulletPrefix = new(@"^\s*• ");
+        private static readonly Regex NumberPrefix = new(@"^\s*\d{1,3}[.)] ");
+
+        /// <summary>Satu suntingan: ganti <see cref="Length"/> karakter di <see cref="Start"/> dengan <see cref="Text"/>.</summary>
+        public readonly record struct Edit(int Start, int Length, string Text);
+
+        private static int LineStart(string t, int at) => at <= 0 ? 0 : t.LastIndexOf('\n', Math.Min(at, t.Length) - 1) + 1;
+        private static int LineEnd(string t, int ls) { int nl = t.IndexOf('\n', ls); return nl < 0 ? t.Length : nl; }
+
+        /// <summary>Spasi baru diketik di <paramref name="space"/>: "- " / "* " di awal baris jadi poin.</summary>
+        public static Edit? AutoBullet(string t, int space)
+        {
+            if (space < 0 || space >= t.Length || t[space] != ' ') return null;
+            int ls = LineStart(t, space);
+            string pre = t.Substring(ls, space + 1 - ls), trimmed = pre.TrimStart();
+            if (trimmed != "- " && trimmed != "* ") return null;
+            int ind = pre.Length - trimmed.Length;
+            return new Edit(ls + ind, space + 1 - (ls + ind), BULLET);
+        }
+
+        /// <summary>Enter baru diketik di <paramref name="nl"/>: lanjutkan poin/nomor, atau akhiri daftar bila barisnya kosong.</summary>
+        public static Edit? AutoContinue(string t, int nl)
+        {
+            if (nl < 0 || nl >= t.Length || t[nl] != '\n') return null;
+            int ls = LineStart(t, nl);
+            string line = t[ls..nl];
+            string ind, rest, next;
+            var b = BulletLine.Match(line);
+            var n = NumberLine.Match(line);
+            if (b.Success) { ind = b.Groups[1].Value; rest = b.Groups[2].Value; next = BULLET; }
+            else if (n.Success)
+            {
+                ind = n.Groups[1].Value; rest = n.Groups[4].Value;
+                next = (int.TryParse(n.Groups[2].Value, out var k) ? k + 1 : 1) + n.Groups[3].Value + " ";
+            }
+            else return null;
+            return string.IsNullOrWhiteSpace(rest) ? new Edit(ls, nl + 1 - ls, "") : new Edit(nl + 1, 0, ind + next);
+        }
+
+        /// <summary>
+        /// Poin / nomor untuk baris-baris dalam pilihan [<paramref name="a"/>, <paramref name="z"/>] (atau baris kursor):
+        /// dipasang, atau dilepas bila semua baris sudah punya. Suntingan berurutan dari baris terakhir ke pertama.
+        /// </summary>
+        public static List<Edit> ToggleList(string t, int a, int z, bool numbered)
+        {
+            if (a > z) (a, z) = (z, a);
+            a = Math.Clamp(a, 0, t.Length); z = Math.Clamp(z, 0, t.Length);
+            var lines = new List<int>();
+            int p = LineStart(t, a);
+            while (true)
+            {
+                lines.Add(p);
+                int nl = t.IndexOf('\n', p);
+                if (nl < 0 || nl >= z) break;
+                p = nl + 1;
+            }
+            string Line(int ls) => t[ls..LineEnd(t, ls)];
+            bool already = lines.All(ls => (numbered ? NumberLine : BulletLine).IsMatch(Line(ls)));
+            var edits = new List<Edit>();
+            for (int k = lines.Count - 1; k >= 0; k--)
+            {
+                int ls = lines[k];
+                string line = Line(ls);
+                var pm = BulletPrefix.Match(line);
+                if (!pm.Success) pm = NumberPrefix.Match(line);
+                int old = pm.Success ? pm.Length : 0;
+                int ind = line.Length - line.TrimStart().Length;
+                string repl = already ? "" : numbered ? $"{k + 1}. " : BULLET;
+                edits.Add(old > 0 ? new Edit(ls + ind, old - ind, repl) : new Edit(ls + ind, 0, repl));
+            }
+            return edits;
+        }
+
+        /// <summary>Terapkan suntingan berurutan.</summary>
+        public static string Apply(string t, IEnumerable<Edit> edits)
+        {
+            foreach (var e in edits) t = t.Remove(e.Start, e.Length).Insert(e.Start, e.Text);
+            return t;
+        }
+
+        /// <summary>Gaya per karakter → rentang [awal, akhir, gaya] (bersebelahan digabung), seperti collectMarks Android.</summary>
+        public static List<int[]> MarksFromStyles(IReadOnlyList<int> styles)
+        {
+            var output = new List<int[]>();
+            int i = 0, n = styles.Count;
+            while (i < n)
+            {
+                int f = styles[i] & (Note.BOLD | Note.ITALIC);
+                if (f == 0) { i++; continue; }
+                int j = i;
+                while (j < n && (styles[j] & (Note.BOLD | Note.ITALIC)) == f) j++;
+                output.Add(new[] { i, j, f });
+                i = j;
+            }
+            return output;
         }
     }
 
@@ -153,12 +267,36 @@ namespace DepupOfficeDesktop.Core
         {
             var items = new JsonArray();
             foreach (var i in n.Items) items.Add(new JsonObject { ["x"] = i.Text, ["d"] = i.Done });
-            return new JsonObject
+            var o = new JsonObject
             {
                 ["id"] = n.Id, ["t"] = n.Title, ["b"] = n.Body, ["c"] = n.Checklist, ["i"] = items,
                 ["k"] = n.Color, ["p"] = n.Pinned, ["cr"] = n.Created, ["up"] = n.Updated
             };
+            if (n.Marks.Count > 0)
+            {
+                var m = new JsonArray();
+                foreach (var r in n.Marks) m.Add(new JsonArray(r[0], r[1], r[2]));
+                o["m"] = m;
+            }
+            return o;
         }
+
+        /// <summary>Format tersimpan → daftar [awal, akhir, gaya] yang valid untuk isi sepanjang <paramref name="len"/> (sama dengan Android).</summary>
+        private static List<int[]> Marks(JsonNode? node, int len)
+        {
+            var output = new List<int[]>();
+            if (node is not JsonArray a) return output;
+            foreach (var x in a)
+            {
+                if (x is not JsonArray m) continue;
+                int s = Int(m.Count > 0 ? m[0] : null, -1), e = Int(m.Count > 1 ? m[1] : null, -1);
+                int f = Int(m.Count > 2 ? m[2] : null, 0) & (Note.BOLD | Note.ITALIC);
+                if (s >= 0 && s < e && e <= len && f != 0) output.Add(new[] { s, e, f });
+            }
+            return output;
+        }
+
+        private static int Int(JsonNode? n, int fallback) => Long(n) is long v && v is >= int.MinValue and <= int.MaxValue ? (int)v : fallback;
 
         /// <summary>Entri rusak dilewati; berkas rusak total → pengecualian (pemanggil menyimpan cadangannya).</summary>
         public static List<Note> Decode(string s)
@@ -177,6 +315,7 @@ namespace DepupOfficeDesktop.Core
                         Color = Math.Clamp((int)(Long(o["k"]) ?? 0), 0, NoteColors.All.Length - 1),
                         Pinned = Bool(o["p"]), Updated = Long(o["up"]) ?? created
                     };
+                    n.Marks = Marks(o["m"], n.Body.Length);
                     if (o["i"] is JsonArray ia)
                         foreach (var it in ia.OfType<JsonObject>()) n.Items.Add(new NoteItem(Str(it["x"]), Bool(it["d"])));
                     output.Add(n);

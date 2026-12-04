@@ -64,15 +64,7 @@ namespace DepupOfficeDesktop.Core
 
         public static void OpenExternalLink(string url)
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = url,
-                    UseShellExecute = true
-                });
-            }
-            catch { }
+            ShellOpen.Open(url);
         }
 
         public static void OpenSaweriaDonation() => OpenExternalLink(OfficialSaweriaUrl);

@@ -76,6 +76,23 @@ namespace DepupOfficeDesktop.Core
 
         public static AppConfigData Config { get; private set; } = new();
 
+        /// <summary>
+        /// Hanya untuk uji: semua folder (hasil, brankas, riwayat, konfigurasi, catatan) di bawah <paramref name="root"/>,
+        /// sehingga uji tidak menyentuh Documents\DepupOffice, PIN brankas, atau riwayat milik pengguna.
+        /// </summary>
+        internal static void InitializeForTests(string root)
+        {
+            AppDataDir = EnsureDirectory(Path.Combine(root, "app"), Path.Combine(root, "app"));
+            VaultDir = EnsureDirectory(Path.Combine(AppDataDir, "vault"), Path.Combine(AppDataDir, "vault"));
+            OutDir = EnsureDirectory(Path.Combine(root, "DepupOffice"), Path.Combine(root, "DepupOffice"));
+            PicturesDir = EnsureDirectory(Path.Combine(OutDir, "Gambar"), Path.Combine(OutDir, "Gambar"));
+            DownloadsDir = EnsureDirectory(Path.Combine(OutDir, "Salinan"), Path.Combine(OutDir, "Salinan"));
+            Config = new AppConfigData();
+            LoadConfig();
+            LocalHistoryDatabase.Initialize(HistoryDatabasePath, Config);
+            Notes.UseFileForTests(Path.Combine(AppDataDir, "notes.json"));
+        }
+
         public static void Initialize()
         {
             // Known folders can point to an unavailable OneDrive/network location.
@@ -234,7 +251,7 @@ namespace DepupOfficeDesktop.Core
         public static string NamedOut(string name, string ext)
         {
             string safe = Regex.Replace(name, @"[^\p{L}\p{N} _.\-]+", "_").Trim();
-            if (string.IsNullOrWhiteSpace(safe)) safe = "dokumen";
+            if (string.IsNullOrWhiteSpace(safe.Trim('_', '.', '-', ' '))) safe = "dokumen";
             string cleanExt = ext.TrimStart('.');
             string candidate = Path.Combine(OutDir, $"{safe}.{cleanExt}");
             return File.Exists(candidate) ? NewOut(safe, cleanExt) : candidate;

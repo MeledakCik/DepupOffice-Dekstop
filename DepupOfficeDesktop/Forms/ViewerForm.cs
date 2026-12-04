@@ -1067,7 +1067,7 @@ namespace DepupOfficeDesktop.Forms
             }
             menu.Items.Add("Buka Lokasi Folder di Windows Explorer", null, (s, e) =>
             {
-                try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{_filePath}\""); } catch { }
+                ShellOpen.Reveal(_filePath);
             });
             menu.Closed += (s, e) => menu.Dispose();
             menu.Show(anchor, new Point(0, anchor.Height));

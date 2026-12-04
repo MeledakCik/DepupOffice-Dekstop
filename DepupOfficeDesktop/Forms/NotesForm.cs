@@ -194,7 +194,7 @@ namespace DepupOfficeDesktop.Forms
             var path = AppStorage.NewOut(string.IsNullOrWhiteSpace(name) ? "Catatan" : name, "txt");
             File.WriteAllText(path, t.Replace("\n", "\r\n"), new System.Text.UTF8Encoding(false));
             AppStorage.AddRecent(path);
-            try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""); } catch { }
+            ShellOpen.Reveal(path);
             Theme.Toast(owner, "Disimpan: " + Path.GetFileName(path));
         }
 
@@ -287,7 +287,7 @@ namespace DepupOfficeDesktop.Forms
             var btnNew = Theme.CreateButton("+  Baru", true, Theme.ACCENT, S(40), S(110));
             btnNew.AccessibleName = "Catatan baru (Ctrl+N)";
             btnNew.Click += (s, e) => NewNote(false);
-            var btnList = Theme.CreateButton("☑  Daftar centang", false, Theme.TEXT, S(40), S(170));
+            var btnList = Theme.CreateButton("☑  Daftar centang", false, Theme.TEXT, S(40));   // lebar ikut teks (tidak terpotong)
             btnList.AccessibleName = "Daftar centang baru (Ctrl+Shift+N)";
             btnList.Click += (s, e) => NewNote(true);
             bar.Controls.AddRange(new Control[] { title, _sub, btnNew, btnList });
@@ -295,17 +295,18 @@ namespace DepupOfficeDesktop.Forms
             {
                 btnNew.Location = new Point(bar.Width - S(20) - btnNew.Width, S(14));
                 btnList.Location = new Point(btnNew.Left - S(8) - btnList.Width, S(14));
+                _sub.Top = title.Bottom;   // keterangan selalu di bawah judul, berapa pun tinggi huruf judul
+                bar.Height = Math.Max(S(68), _sub.Bottom + S(8));
             }
             bar.Resize += (s, e) => PlaceBar();
 
-            _search = new TextBox
-            {
-                PlaceholderText = "Cari catatan", Font = Theme.FontBody(11f), BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Theme.SURFACE, ForeColor = Theme.TEXT, AccessibleName = "Cari catatan"
-            };
-            var searchHost = new Panel { Dock = DockStyle.Top, Height = S(46), Padding = new Padding(S(20), S(6), S(20), S(6)), BackColor = Theme.BG };
-            _search.Dock = DockStyle.Fill;
-            searchHost.Controls.Add(_search);
+            // kolom cari kapsul yang sama dengan Beranda (Android: field membulat dengan ikon cari)
+            var searchBox = new SearchBox { Dock = DockStyle.Fill, Shortcut = "Ctrl+F" };
+            _search = searchBox.Input;
+            _search.PlaceholderText = "Cari catatan";
+            _search.AccessibleName = "Cari catatan";
+            var searchHost = new Panel { Dock = DockStyle.Top, Height = S(56), Padding = new Padding(S(20), S(6), S(20), S(6)), BackColor = Theme.BG };
+            searchHost.Controls.Add(searchBox);
             _search.TextChanged += (s, e) => { _debounce.Stop(); _debounce.Start(); };
             _debounce.Tick += (s, e) => { _debounce.Stop(); _query = _search.Text; Fill(); };
 
@@ -347,7 +348,7 @@ namespace DepupOfficeDesktop.Forms
             int w = Math.Max(S(200), _scroll.ClientSize.Width - S(40));
             var all = Notes.All();
             _sub.Text = all.Count == 0 ? "Tersimpan di komputer ini" : $"{all.Count} catatan";
-            _search.Parent!.Visible = !(all.Count == 0 && _query.Length == 0);
+            _search.Parent!.Parent!.Visible = !(all.Count == 0 && _query.Length == 0);
 
             _list.SuspendLayout();
             var old = _list.Controls.Cast<Control>().ToList();
@@ -451,9 +452,11 @@ namespace DepupOfficeDesktop.Forms
         private Panel _page = null!;
         private TextBox _title = null!;
         private Label _meta = null!;
-        private TextBox? _body;
+        private NoteBodyBox? _body;
+        private Button? _fmtBold, _fmtItalic;
         private FlowLayoutPanel? _items;
-        private Button _pin = null!, _mode = null!;
+        private IconButton _pin = null!, _mode = null!;
+        private readonly ToolTip _tips = new();
 
         public NoteEditForm(long id, bool checklist = false)
         {
@@ -492,7 +495,7 @@ namespace DepupOfficeDesktop.Forms
             base.OnFormClosing(e);
         }
 
-        protected override void OnFormClosed(FormClosedEventArgs e) { _autosave.Dispose(); base.OnFormClosed(e); }
+        protected override void OnFormClosed(FormClosedEventArgs e) { _autosave.Dispose(); _tips.Dispose(); base.OnFormClosed(e); }
 
         private void Changed()
         {
@@ -505,6 +508,7 @@ namespace DepupOfficeDesktop.Forms
         {
             if (_deleted || !_dirty) return;
             if (_fresh && _note.Blank && !_saved) return;   // catatan baru yang masih kosong belum disimpan
+            if (_body != null && !_note.Checklist) { _note.Body = _body.Text; _note.Marks = _body.Marks(); }
             _note.Updated = Notes.Save(_note);
             _saved = true; _dirty = false;
             PaintMeta();
@@ -516,41 +520,41 @@ namespace DepupOfficeDesktop.Forms
             _meta.Text = !_saved ? (_fresh ? "Catatan baru" : "") : Notes.Edited(_note);
         }
 
-        private Button BarButton(string text, string name, Action click, int width)
-        {
-            var b = Theme.CreateButton(text, false, Theme.TEXT, S(38), S(width));
-            b.AccessibleName = name;
-            b.Click += (s, e) => click();
-            return b;
-        }
-
         private void Build(bool focus)
         {
             SuspendLayout();
             foreach (Control c in Controls.Cast<Control>().ToList()) { Controls.Remove(c); c.Dispose(); }
-            _body = null; _items = null;
+            _body = null; _items = null; _fmtBold = _fmtItalic = null;
             var pageColor = NoteColors.Page(_note.Color);
             var fg = NoteColors.Text(_note.Color);
             var mu = NoteColors.Muted(_note.Color);
             BackColor = pageColor; ForeColor = fg;
 
-            _bar = new Panel { Dock = DockStyle.Top, Height = S(58), BackColor = pageColor, Padding = new Padding(S(14), S(10), S(14), S(8)) };
-            var back = BarButton("←  Kembali", "Kembali", Close, 120);
-            _pin = BarButton(_note.Pinned ? "📌  Disematkan" : "📌  Sematkan", _note.Pinned ? "Lepas sematan" : "Sematkan", TogglePin, 150);
-            if (_note.Pinned) { _pin.BackColor = Theme.AMBER_BG; _pin.ForeColor = Theme.AMBER; }
-            var color = BarButton("🎨  Warna", "Warna catatan", () => { }, 110);
-            color.Click += (s, e) =>
+            _bar = new Panel { Dock = DockStyle.Top, Height = S(60), BackColor = pageColor, Padding = new Padding(S(10), S(8), S(12), S(8)) };
+            // Android: tombol ikon 48dp (Kembali · Sematkan · Warna · Daftar centang · Opsi lain), tidak terpotong di jendela sempit
+            IconButton Ico(string icon, string label, Action click, int glyph = 24)
+            {
+                var b = new IconButton(icon, fg, label, glyph) { Size = new Size(S(44), S(44)) };
+                b.Click += (s, e) => click();
+                _tips.SetToolTip(b, label);
+                return b;
+            }
+            var back = Ico("back", "Kembali", Close);
+            _pin = Ico("pin", "Sematkan", TogglePin);
+            PaintPin();
+            IconButton color = null!;
+            color = Ico("palette", "Warna catatan", () =>
             {
                 var m = new ContextMenuStrip();
                 NoteUi.AddColorItems(m.Items, _note.Color, c => { if (c != _note.Color) { _note.Color = c; Changed(); Build(false); } });
                 m.Closed += (_, _) => BeginInvoke(new Action(m.Dispose));
                 m.Show(color, new Point(0, color.Height));
-            };
-            _mode = BarButton(_note.Checklist ? "¶  Teks biasa" : "☑  Daftar centang", _note.Checklist ? "Jadikan teks biasa" : "Jadikan daftar centang", ToggleMode, 160);
-            var more = BarButton("⋯", "Opsi lain", () => { }, 46);
-            more.Click += (s, e) => MoreMenu(more);
+            });
+            _mode = Ico(_note.Checklist ? "note" : "checklist", _note.Checklist ? "Jadikan teks biasa" : "Jadikan daftar centang", ToggleMode);
+            IconButton more = null!;
+            more = Ico("more", "Opsi lain", () => MoreMenu(more), 22);
             var right = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = pageColor };
-            foreach (var b in new[] { _pin, color, _mode, more }) { b.Margin = new Padding(S(6), 0, 0, 0); right.Controls.Add(b); }
+            foreach (var b in new[] { _pin, color, _mode, more }) { b.Margin = new Padding(S(4), 0, 0, 0); right.Controls.Add(b); }
             back.Dock = DockStyle.Left;
             _bar.Controls.Add(right);
             _bar.Controls.Add(back);
@@ -610,14 +614,56 @@ namespace DepupOfficeDesktop.Forms
 
         private void BuildBody(FlowLayoutPanel col, Color bg, Color fg)
         {
-            _body = new TextBox
+            // bilah format (Android: kapsul kaca di atas papan ketik): Tebal, Miring | Poin, Nomor
+            var bar = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = bg, Margin = new Padding(0, 0, 0, S(6)) };
+            var tips = new ToolTip();
+            Disposed += (s, e) => tips.Dispose();
+            Button Fmt(string text, string name, FontStyle style, Action click)
             {
-                Text = _note.Body.Replace("\r\n", "\n").Replace("\n", "\r\n"), PlaceholderText = "Tulis catatan…", Multiline = true, AcceptsReturn = true, AcceptsTab = false,
-                Font = Theme.FontBody(12f), BorderStyle = BorderStyle.None, BackColor = bg, ForeColor = fg, ScrollBars = ScrollBars.Vertical,
+                // ukuran otomatis: lebar tetap memotong huruf tunggal karena padding tombol pil
+                var b = Theme.CreateButton(text, false, Theme.TEXT, S(38));
+                b.AccessibleName = name;
+                b.Click += (s, e) => click();
+                b.Font = new Font(style.HasFlag(FontStyle.Italic) ? "Georgia" : Theme.FontBody(11f).FontFamily.Name, 11f, style);
+                b.Padding = new Padding(S(10), 0, S(10), 0);
+                b.MinimumSize = new Size(S(40), S(38));
+                b.Margin = new Padding(0, 0, S(6), 0);
+                tips.SetToolTip(b, name);
+                bar.Controls.Add(b);
+                return b;
+            }
+            _fmtBold = Fmt("B", "Tebal (Ctrl+B)", FontStyle.Bold, () => { _body?.ToggleStyle(Note.BOLD); _body?.Focus(); });
+            _fmtItalic = Fmt("I", "Miring (Ctrl+I)", FontStyle.Bold | FontStyle.Italic, () => { _body?.ToggleStyle(Note.ITALIC); _body?.Focus(); });
+            bar.Controls.Add(new Panel { Width = 1, Height = S(24), BackColor = Theme.LINE, Margin = new Padding(S(4), S(7), S(10), 0) });
+            Fmt("•", "Daftar berpoin", FontStyle.Bold, () => { _body?.ToggleList(false); _body?.Focus(); });
+            Fmt("1.", "Daftar bernomor", FontStyle.Bold, () => { _body?.ToggleList(true); _body?.Focus(); });
+            col.Controls.Add(bar);
+
+            _body = new NoteBodyBox(Theme.FontBody(12f))
+            {
+                Placeholder = "Tulis catatan…", BackColor = bg, ForeColor = fg,
                 AccessibleName = "Isi catatan", Margin = new Padding(0, S(4), 0, 0), Height = S(320)
             };
-            _body.TextChanged += (s, e) => { if (!_muting) { _note.Body = _body.Text.Replace("\r\n", "\n"); Changed(); } };
+            _body.Load(_note.Body, _note.Marks);
+            _body.BodyChanged += (s, e) => { if (!_muting) { _note.Body = _body.Text; Changed(); } };
+            _body.FormatStateChanged += (s, e) => PaintFormat();
             col.Controls.Add(_body);
+            PaintFormat();
+        }
+
+        /// <summary>Tombol Tebal/Miring menyala mengikuti posisi kursor.</summary>
+        private void PaintFormat()
+        {
+            if (_body == null) return;
+            void Paint(Button? b, bool on)
+            {
+                if (b == null) return;
+                b.BackColor = on ? Theme.BLUE_BG : Theme.SURFACE2;
+                b.ForeColor = on ? Theme.ACCENT : Theme.TEXT;
+                b.AccessibleDescription = on ? "aktif" : "";
+            }
+            Paint(_fmtBold, _body.Has(Note.BOLD));
+            Paint(_fmtItalic, _body.Has(Note.ITALIC));
         }
 
         // ------------------------------------------------------------------ daftar centang
@@ -754,14 +800,20 @@ namespace DepupOfficeDesktop.Forms
             }
         }
 
+        /// <summary>Android paintPin: disematkan = ikon PRIMARY di lingkaran PRIMARY_C.</summary>
+        private void PaintPin()
+        {
+            string d = _note.Pinned ? "Lepas sematan" : "Sematkan";
+            _pin.SetIcon("pin", _note.Pinned ? Theme.ACCENT : NoteColors.Text(_note.Color), d);
+            _pin.Fill = _note.Pinned ? Theme.BLUE_BG : null;
+            _tips.SetToolTip(_pin, d);
+        }
+
         private void TogglePin()
         {
             _note.Pinned = !_note.Pinned;
             Changed();
-            _pin.Text = _note.Pinned ? "📌  Disematkan" : "📌  Sematkan";
-            _pin.AccessibleName = _note.Pinned ? "Lepas sematan" : "Sematkan";
-            _pin.BackColor = _note.Pinned ? Theme.AMBER_BG : Theme.SURFACE2;
-            _pin.ForeColor = _note.Pinned ? Theme.AMBER : Theme.TEXT;
+            PaintPin();
             Theme.Toast(this, _note.Pinned ? "Disematkan di atas" : "Sematan dilepas");
         }
 

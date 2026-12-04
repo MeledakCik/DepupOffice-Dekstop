@@ -796,7 +796,7 @@ namespace DepupOfficeDesktop.Forms
                 File.WriteAllText(outV, DocTools.Vcf(c), new System.Text.UTF8Encoding(false));
                 d.Close();
                 if (MessageBox.Show(this, "Kontak disimpan:\n" + outV + "\n\nBuka sekarang (impor ke aplikasi Kontak/Outlook)?", "Kartu Nama", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                    try { Process.Start(new ProcessStartInfo(outV) { UseShellExecute = true }); } catch { }
+                    ShellOpen.Open(outV);
             });
             d.Action("Salin Teks", false, () =>
             {
@@ -847,7 +847,7 @@ namespace DepupOfficeDesktop.Forms
                 if (ok)
                 {
                     MessageBox.Show(this, $"{n} dari {files.Length} foto diberi watermark.\nFolder: {outDir}", "Watermark Foto Massal", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    try { Process.Start("explorer.exe", $"\"{outDir}\""); } catch { }
+                    ShellOpen.Reveal(outDir);
                 }
             });
             d.Action("Batal", false, d.Close, Theme.TEXT);

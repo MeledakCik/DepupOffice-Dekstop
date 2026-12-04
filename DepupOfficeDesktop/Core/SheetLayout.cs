@@ -16,8 +16,27 @@ namespace DepupOfficeDesktop.Core
     /// </summary>
     public static class SheetLayout
     {
-        public sealed record Cell(string Text, bool Bold = false, bool Num = false, Color Fill = default);
-        public sealed record Grid(string Name, IReadOnlyList<IReadOnlyList<Cell>> Rows);
+        /// <summary><paramref name="Align"/>: 0 otomatis (angka kanan, teks kiri), 1 kiri, 2 tengah, 3 kanan (Android HAlign).</summary>
+        public sealed record Cell(string Text, bool Bold = false, bool Num = false, Color Fill = default, int Align = 0,
+            bool Italic = false, bool Underline = false, bool Strike = false)
+        {
+            public FontStyle Style => (Bold ? FontStyle.Bold : 0) | (Italic ? FontStyle.Italic : 0) | (Underline ? FontStyle.Underline : 0) | (Strike ? FontStyle.Strikeout : 0);
+        }
+
+        /// <summary>
+        /// <paramref name="Widths"/> = lebar kolom dari editor (pt; 0 = disembunyikan) — null: lebar mengikuti isi.
+        /// <paramref name="Merges"/> = sel gabungan (teks sel kiri-atas mengisi seluruh area).
+        /// </summary>
+        public sealed record Grid(string Name, IReadOnlyList<IReadOnlyList<Cell>> Rows, float[]? Widths = null, IReadOnlyList<CellRange>? Merges = null)
+        {
+            public CellRange? MergeAt(int r, int c)
+            {
+                if (Merges != null) foreach (var m in Merges) if (m.Contains(r, c)) return m;
+                return null;
+            }
+        }
+
+        public const int ALIGN_AUTO = HAlign.AUTO, ALIGN_LEFT = HAlign.LEFT, ALIGN_CENTER = HAlign.CENTER, ALIGN_RIGHT = HAlign.RIGHT;
 
         public delegate float Measure(string text, bool bold);
 
@@ -85,21 +104,28 @@ namespace DepupOfficeDesktop.Core
                 int lastRow = -1, lastCol = -1, firstRow = -1;
                 for (int r = 0; r < g.Rows.Count; r++)
                     for (int c = 0; c < g.Rows[r].Count; c++)
-                        if (!string.IsNullOrWhiteSpace(g.Rows[r][c].Text))
+                        if (!string.IsNullOrWhiteSpace(g.Rows[r][c].Text) || g.Rows[r][c].Fill.A > 0)
                         {
                             if (firstRow < 0) firstRow = r;
                             lastRow = r; lastCol = Math.Max(lastCol, c);
                         }
+                if (g.Merges != null) foreach (var mg in g.Merges) if (mg.Top <= lastRow) lastCol = Math.Max(lastCol, mg.Right);
                 int nCols = lastCol + 1;
-                Cell? At(int r, int c) => c < g.Rows[r].Count ? g.Rows[r][c] : null;
+                Cell? At(int r, int c) => r < g.Rows.Count && c < g.Rows[r].Count ? g.Rows[r][c] : null;
                 var colW = new float[Math.Max(nCols, 0)];
                 for (int c = 0; c < nCols; c++)
                 {
+                    if (g.Widths != null)
+                    {
+                        float w = c < g.Widths.Length ? g.Widths[c] : 48f;
+                        colW[c] = w <= 0f ? 0f : Math.Clamp(w, MIN_W / 2, MAX_W * 3);
+                        continue;
+                    }
                     float widest = 0;
                     for (int r = 0; r <= lastRow; r++)
                     {
                         var cell = At(r, c);
-                        if (cell == null) continue;
+                        if (cell == null || g.MergeAt(r, c) != null) continue;
                         foreach (var p in cell.Text.Split('\n')) widest = Math.Max(widest, m(p, cell.Bold));
                     }
                     colW[c] = Math.Clamp(widest + 2 * PAD_X, MIN_W, MAX_W);
@@ -111,12 +137,30 @@ namespace DepupOfficeDesktop.Core
                     for (int c = 0; c < nCols; c++)
                     {
                         var cell = At(r, c);
-                        row.Add(cell == null || string.IsNullOrWhiteSpace(cell.Text) ? new List<string>() : Wrap(cell.Text, colW[c] - 2 * PAD_X, cell.Bold, m));
+                        var mg = g.MergeAt(r, c);
+                        if (cell == null || string.IsNullOrWhiteSpace(cell.Text) || colW[c] <= 0f) row.Add(new List<string>());
+                        else if (mg is { } a && !a.IsAnchor(r, c)) row.Add(new List<string>());
+                        else if (mg is { } b)
+                        {
+                            float span = 0;
+                            for (int k = b.Left; k <= Math.Min(b.Right, nCols - 1); k++) span += colW[k];
+                            row.Add(Wrap(cell.Text, span - 2 * PAD_X, cell.Bold, m));
+                        }
+                        else row.Add(Wrap(cell.Text, colW[c] - 2 * PAD_X, cell.Bold, m));
                     }
                     lines.Add(row);
                 }
                 var rowH = new float[Math.Max(lastRow + 1, 0)];
-                for (int r = 0; r <= lastRow; r++) rowH[r] = Math.Max(1, lines[r].Count == 0 ? 1 : lines[r].Max(x => x.Count)) * LINE + 2 * PAD_Y;
+                for (int r = 0; r <= lastRow; r++)
+                {
+                    int n = 1;
+                    for (int c = 0; c < nCols; c++)
+                    {
+                        if (g.MergeAt(r, c) is { } mg && mg.Bottom > mg.Top) continue;   // gabungan beberapa baris: tidak menambah tinggi satu baris
+                        n = Math.Max(n, lines[r][c].Count);
+                    }
+                    rowH[r] = n * LINE + 2 * PAD_Y;
+                }
                 // baris judul kolom: baris berisi pertama yang semua isinya tebal (dan masih ada baris sesudahnya)
                 int? header = null;
                 if (firstRow >= 0 && firstRow < lastRow)
@@ -139,6 +183,7 @@ namespace DepupOfficeDesktop.Core
                 var cur = new List<int>(); float used = 0;
                 for (int c = 0; c < nCols; c++)
                 {
+                    if (colW[c] <= 0f) continue;   // kolom tersembunyi
                     if (cur.Count > 0 && used + colW[c] > width + 0.01f) { bands.Add(cur); cur = new List<int>(); used = 0; }
                     cur.Add(c); used += colW[c];
                 }
@@ -182,6 +227,16 @@ namespace DepupOfficeDesktop.Core
             return t.Length > 0 && t.All(char.IsDigit);
         }
 
+        /// <summary>
+        /// Warna latar sel di editor (bisa ikut tema gelap) → warna cetak yang selalu muda (Android SheetPrint.printFill).
+        /// Putih/transparan = tanpa latar.
+        /// </summary>
+        public static Color PrintFill(Color bg)
+        {
+            if (bg.A == 0 || (bg.R >= 0xF5 && bg.G >= 0xF5 && bg.B >= 0xF5)) return default;
+            return bg.B > bg.R + 24 && bg.B > bg.G + 8 ? Color.FromArgb(0xE6, 0xED, 0xFF) : Color.FromArgb(0xED, 0xED, 0xED);
+        }
+
         /// <summary>Lembar kerja string + baris tebal → grid tata letak.</summary>
         public static Grid FromRows(string name, IReadOnlyList<IReadOnlyList<string>> rows, ISet<int>? boldRows = null)
         {
@@ -209,6 +264,15 @@ namespace DepupOfficeDesktop.Core
             public readonly Plan Plan;
             private readonly Font _regular = new("Segoe UI", FONT, GraphicsUnit.World);
             private readonly Font _bold = new("Segoe UI", FONT, FontStyle.Bold, GraphicsUnit.World);
+            /// <summary>Huruf isi sel per gaya (miring/garis bawah/coret), dibuat saat pertama dipakai.</summary>
+            private readonly Dictionary<FontStyle, Font> _cellFonts = new();
+            private Font CellFont(FontStyle st)
+            {
+                if (st == FontStyle.Regular) return _regular;
+                if (st == FontStyle.Bold) return _bold;
+                if (!_cellFonts.TryGetValue(st, out var f)) _cellFonts[st] = f = new Font("Segoe UI", FONT, st, GraphicsUnit.World);
+                return f;
+            }
             private readonly Font _title = new("Segoe UI", 14f, FontStyle.Bold, GraphicsUnit.World);
             private readonly Font _sub = new("Segoe UI", 8.5f, GraphicsUnit.World);
             private readonly Font _foot = new("Segoe UI", 8f, GraphicsUnit.World);
@@ -231,6 +295,9 @@ namespace DepupOfficeDesktop.Core
 
             public int Count => Plan.Pages.Count;
 
+            /// <summary>Garis kisi tabel (pengaturan lembar); tanpa garis, judul kolom tetap dipisah garis tipis.</summary>
+            public bool Gridlines { get; set; } = true;
+
             /// <summary>Ukuran halaman (pt).</summary>
             public SizeF PageSize(int i) => Plan.Pages[i].Landscape ? new SizeF(A4_H, A4_W) : new SizeF(A4_W, A4_H);
 
@@ -243,8 +310,9 @@ namespace DepupOfficeDesktop.Core
             }
 
             /// <summary>Gambar halaman <paramref name="pi"/> pada <paramref name="g"/>; (0,0)-(pw,ph) dalam pt sesudah transformasi pemanggil.</summary>
-            public void Draw(Graphics g, int pi, bool gridlines = true)
+            public void Draw(Graphics g, int pi, bool? gridlinesOverride = null)
             {
+                bool gridlines = gridlinesOverride ?? Gridlines;
                 var pg = Plan.Pages[pi];
                 var size = PageSize(pi);
                 float pw = size.Width, ph = size.Height;
@@ -279,31 +347,54 @@ namespace DepupOfficeDesktop.Core
                 if (pg.Rows.Count == 0) g.DrawString("Lembar ini kosong.", _sub, mutedB, 0, y + 2, _fmt);
                 var colW = Plan.ColW[pg.Grid]; var rowH = Plan.RowH[pg.Grid]; var lines = Plan.Lines[pg.Grid];
                 var header = Plan.Header[pg.Grid];
+                // posisi kolom & baris di halaman ini (untuk sel gabungan)
+                var colX = new Dictionary<int, float>(); float tableW = 0;
+                foreach (int col in pg.Cols) { colX[col] = tableW; tableW += colW[col]; }
+                var rowY = new Dictionary<int, float>(); { float yy = y; foreach (int r in pg.Rows) { rowY[r] = yy; yy += rowH[r]; } }
                 foreach (int r in pg.Rows)
                 {
-                    float h = rowH[r];
-                    float x = 0;
+                    float h = rowH[r], ry = rowY[r];
                     foreach (int col in pg.Cols)
                     {
-                        float w = colW[col];
-                        var cell = col < grid.Rows[r].Count ? grid.Rows[r][col] : null;
-                        if (cell != null && cell.Fill.A > 0) { using var fb = new SolidBrush(cell.Fill); g.FillRectangle(fb, x, y, w, h); }
-                        if (gridlines) g.DrawRectangle(gridP, x, y, w, h);
-                        var ls = lines[r][col];
-                        if (cell != null && ls.Count > 0)
+                        float x = colX[col], w = colW[col];
+                        var mg = grid.MergeAt(r, col);
+                        // tertutup sel gabungan: bila sel kiri-atasnya tidak di halaman ini, sel digambar sendiri-sendiri
+                        if (mg is { } cov && !cov.IsAnchor(r, col) && rowY.ContainsKey(cov.Top) && colX.ContainsKey(cov.Left)) continue;
+                        float cw = w, chh = h;
+                        if (mg is { } a && a.IsAnchor(r, col))
                         {
-                            var f = cell.Bold ? _bold : _regular;
+                            cw = 0; for (int k = a.Left; k <= a.Right; k++) if (colX.ContainsKey(k)) cw += colW[k];
+                            chh = 0; for (int k = a.Top; k <= a.Bottom; k++) if (rowY.ContainsKey(k)) chh += rowH[k];
+                        }
+                        var cell = col < grid.Rows[r].Count ? grid.Rows[r][col] : null;
+                        if (cell != null && cell.Fill.A > 0) { using var fb = new SolidBrush(cell.Fill); g.FillRectangle(fb, x, ry, cw, chh); }
+                        if (gridlines) g.DrawRectangle(gridP, x, ry, cw, chh);
+                        var ls = col < lines[r].Count ? lines[r][col] : null;
+                        if (cell != null && ls is { Count: > 0 })
+                        {
+                            var f = CellFont(cell.Style);
+                            float textH = ls.Count * LINE;
+                            float top = ry + (chh > textH + 2 * PAD_Y ? (chh - textH) / 2f : PAD_Y);
+                            int align = cell.Align is ALIGN_LEFT or ALIGN_CENTER or ALIGN_RIGHT ? cell.Align : cell.Num ? ALIGN_RIGHT : ALIGN_LEFT;
+                            var st = g.Save();
+                            g.IntersectClip(new RectangleF(x, ry, cw, chh));
                             for (int li = 0; li < ls.Count; li++)
                             {
-                                float ty = y + PAD_Y + li * LINE + (LINE - asc) / 2f;
-                                float tx = cell.Num && ls.Count == 1 ? x + w - PAD_X - Width(ls[li], f) : x + PAD_X;
+                                float ty = top + li * LINE + (LINE - asc) / 2f;
+                                float tw = Width(ls[li], f);
+                                float tx = align switch
+                                {
+                                    ALIGN_RIGHT => x + cw - PAD_X - tw,
+                                    ALIGN_CENTER => x + (cw - tw) / 2f,
+                                    _ => x + PAD_X
+                                };
                                 g.DrawString(ls[li], f, inkB, tx, ty, _fmt);
                             }
+                            g.Restore(st);
                         }
-                        x += w;
                     }
-                    if (!gridlines && r == header) g.DrawLine(gridP, 0, y + h, x, y + h);
-                    y += h;
+                    // tanpa garis kisi: judul kolom tetap dipisah garis tipis
+                    if (!gridlines && r == header) g.DrawLine(gridP, 0, ry + h, tableW, ry + h);
                 }
                 g.Restore(state);
             }
@@ -324,6 +415,7 @@ namespace DepupOfficeDesktop.Core
 
             public void Dispose()
             {
+                foreach (var f in _cellFonts.Values) f.Dispose();
                 _regular.Dispose(); _bold.Dispose(); _title.Dispose(); _sub.Dispose(); _foot.Dispose();
                 _mg.Dispose(); _mbmp.Dispose(); _fmt.Dispose();
             }
