@@ -289,7 +289,7 @@ namespace DepupOfficeDesktop.Forms
             {
                 Text = $"● Tema: {GetThemeName()} • Zoom {(int)(_zoom * 100)}%",
                 Font = Theme.FontLabel(9.5f),
-                ForeColor = Theme.ACCENT,
+                ForeColor = Theme.ACCENT_LIGHT,
                 AutoSize = true,
                 Margin = new Padding(0, S(9), S(18), 0)
             };

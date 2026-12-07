@@ -45,6 +45,10 @@ namespace DepupOfficeDesktop.Core
         // VaultSettings (VaultActivity.kt)
         public string? VaultSalt { get; set; }
         public string? VaultPinHash { get; set; }
+        /// <summary>
+        /// Kunci Brankas versi lama (dibungkus kunci turunan nama pengguna@komputer). Kini kunci disimpan di vault.key
+        /// (DPAPI); nilai ini dipindahkan otomatis oleh <see cref="VaultManager.MigrateLegacyKey"/> lalu dikosongkan.
+        /// </summary>
         public string? VaultMasterKeyProtectedBase64 { get; set; }
     }
 
@@ -184,18 +188,32 @@ namespace DepupOfficeDesktop.Core
             }
             catch
             {
+                // Konfigurasi rusak: simpan salinannya (berisi PIN & pengaturan) sebelum memakai bawaan, agar penyimpanan
+                // berikutnya tidak menghapus isinya untuk selamanya.
+                try { File.Copy(ConfigFilePath, $"{ConfigFilePath}.rusak-{DateTime.Now:yyyyMMdd-HHmmss}", overwrite: false); } catch { }
                 Config = new AppConfigData();
             }
         }
 
+        /// <summary>Tulis konfigurasi secara atomik (berkas sementara → ganti), sehingga tidak pernah tertinggal setengah jadi.</summary>
         public static void SaveConfig()
         {
+            string temp = ConfigFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 var opts = new JsonSerializerOptions { WriteIndented = true };
-                File.WriteAllText(ConfigFilePath, JsonSerializer.Serialize(Config, opts));
+                using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    JsonSerializer.Serialize(fs, Config, opts);
+                    fs.Flush(flushToDisk: true);
+                }
+                File.Move(temp, ConfigFilePath, overwrite: true);
             }
             catch { }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
         }
 
         public static string MimeByName(string name)
@@ -232,7 +250,7 @@ namespace DepupOfficeDesktop.Core
             string ext = Path.GetExtension(name).TrimStart('.').ToUpperInvariant();
             if (string.IsNullOrEmpty(ext)) ext = "FILE";
             if (ext.Length > 4) ext = ext.Substring(0, 4);
-            return (ext, Theme.ACCENT, Theme.SURFACE2);   // Android: C.NAVY / C.TINT20
+            return (ext, Theme.ACCENT_LIGHT, Theme.SURFACE2);   // Android: C.NAVY / C.TINT20 (ACCENT_LIGHT: terbaca di mode gelap)
         }
 
         public static string BaseName(string name)

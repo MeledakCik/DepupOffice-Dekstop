@@ -299,7 +299,7 @@ namespace DepupOfficeDesktop.Controls
     /// <summary>Lencana kapsul / kotak ikon dengan latar transparan (dipakai untuk tag, badge tipe file, avatar).</summary>
     public class Pill : Control
     {
-        private Color _fg = Theme.ACCENT;
+        private Color _fg = Theme.ACCENT_LIGHT;
         private Color _bg = Theme.BLUE_BG;
         public Color Fg { get => _fg; set { _fg = value; Invalidate(); } }
         public Color Bg { get => _bg; set { _bg = value; Invalidate(); } }
@@ -663,7 +663,7 @@ namespace DepupOfficeDesktop.Controls
             if (rect.Width <= 0 || rect.Height <= 0) return;
             using var path = Theme.RoundedRect(rect, rect.Height / 2);
             using (var b = new SolidBrush(Theme.SURFACE2)) g.FillPath(b, path);
-            using (var pen = new Pen(Input.Focused ? Theme.ACCENT : Theme.LINE, Input.Focused ? 2f : 1f))
+            using (var pen = new Pen(Input.Focused ? Theme.ACCENT_LIGHT : Theme.LINE, Input.Focused ? 2f : 1f))
                 g.DrawPath(pen, path);
 
             // ikon kaca pembesar
@@ -780,7 +780,7 @@ namespace DepupOfficeDesktop.Controls
                 string name = _glyph switch { CircleGlyph.Person => "user", CircleGlyph.Search => "search", CircleGlyph.Moon => "moon", _ => "bright" };
                 DepupIcons.Draw(g, name, new RectangleF((Width - side) / 2f, (Height - side) / 2f, side, side), Theme.TEXT);
                 if (Focused && ShowFocusCues)
-                    using (var fp = new Pen(Theme.ACCENT, 2f)) g.DrawEllipse(fp, 1.5f, 1.5f, Width - 4f, Height - 4f);
+                    using (var fp = new Pen(Theme.ACCENT_LIGHT, 2f)) g.DrawEllipse(fp, 1.5f, 1.5f, Width - 4f, Height - 4f);
                 return;
             }
 #pragma warning disable CS0162
@@ -821,7 +821,7 @@ namespace DepupOfficeDesktop.Controls
                     break;
             }
             if (Focused && ShowFocusCues)
-                using (var fp = new Pen(Theme.ACCENT, 2f)) g.DrawEllipse(fp, 1.5f, 1.5f, Width - 4f, Height - 4f);
+                using (var fp = new Pen(Theme.ACCENT_LIGHT, 2f)) g.DrawEllipse(fp, 1.5f, 1.5f, Width - 4f, Height - 4f);
         }
     }
 
@@ -959,7 +959,7 @@ namespace DepupOfficeDesktop.Controls
                     using var tb = new SolidBrush(ThumbColor ?? Theme.INK);
                     g.FillPath(tb, thumb);
                     if (Focused && ShowFocusCues)
-                        using (var fp = new Pen(Theme.ACCENT, 2f)) g.DrawPath(fp, thumb);
+                        using (var fp = new Pen(Theme.ACCENT_LIGHT, 2f)) g.DrawPath(fp, thumb);
                 }
                 else if (i == _hover)
                 {
@@ -1032,7 +1032,7 @@ namespace DepupOfficeDesktop.Controls
     {
         private bool _hover;
         public CardIcon Icon { get; set; } = CardIcon.Pdf;
-        public Color IconFg { get; set; } = Theme.ACCENT;
+        public Color IconFg { get; set; } = Theme.ACCENT_LIGHT;
         public Color IconBg { get; set; } = Theme.BLUE_BG;
         public string Title { get; set; } = "";
         public string Subtitle { get; set; } = "";
@@ -1088,7 +1088,7 @@ namespace DepupOfficeDesktop.Controls
                 var hr = new Rectangle(pad / 2, Theme.S(3), Width - pad - 1, Height - Theme.S(6) - 1);
                 using var hp = Theme.RoundedRect(hr, Theme.S(14));
                 using (var hb = new SolidBrush(Theme.Dark ? Theme.SURFACE2 : Theme.SOFT)) g.FillPath(hb, hp);
-                if (Focused && ShowFocusCues) using (var fp = new Pen(Theme.ACCENT, 2f)) g.DrawPath(fp, hp);
+                if (Focused && ShowFocusCues) using (var fp = new Pen(Theme.ACCENT_LIGHT, 2f)) g.DrawPath(fp, hp);
             }
 
             int chip = Theme.S(42);

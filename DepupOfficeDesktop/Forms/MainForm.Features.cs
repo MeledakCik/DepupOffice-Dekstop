@@ -531,7 +531,7 @@ namespace DepupOfficeDesktop.Forms
             var cust = d.Field("Nama pembeli / pelanggan:", "Bpk. Pelanggan");
             d.Label("Daftar barang / jasa (Qty & harga angka saja):", true, null, 8);
             var g = Grid(d, new[] { "Nama Barang / Jasa", "Qty", "Harga Satuan" }, new[] { new[] { "Barang A", "2", "25000" }, new[] { "Jasa Service", "1", "100000" } });
-            var totalLbl = d.Label("", true, Theme.ACCENT);
+            var totalLbl = d.Label("", true, Theme.ACCENT_LIGHT);
             List<InvoiceItem> Items() => GridRows(g).Select(r => new InvoiceItem(r[0], int.TryParse(r.ElementAtOrDefault(1), out var q) ? q : 0, ParseMoney(r.ElementAtOrDefault(2) ?? "")))
                                                     .Where(i => i.Name.Length > 0 && i.Qty > 0).ToList();
             void Recalc() => totalLbl.Text = "Grand total: " + BizGenerators.Rupiah(Items().Sum(i => i.Total));

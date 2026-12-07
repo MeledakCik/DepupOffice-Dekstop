@@ -1316,10 +1316,10 @@ namespace DepupOfficeDesktop.Forms
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             CommitEdit();
-            if (_dirty && e.CloseReason != CloseReason.WindowsShutDown)
+            if (_dirty && Ui.ShouldAskToSave(e))
             {
-                var r = MessageBox.Show(this, $"Simpan perubahan pada \"{_name}\"?", "Editor Presentasi", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                if (r == DialogResult.Cancel || (r == DialogResult.Yes && !Save())) { e.Cancel = true; return; }
+                var choice = Ui.AskSaveChanges(this, _name);
+                if (choice == SaveChoice.Cancel || (choice == SaveChoice.Save && !Save())) { e.Cancel = true; return; }
             }
             base.OnFormClosing(e);
         }

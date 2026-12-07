@@ -145,7 +145,7 @@ namespace DepupOfficeDesktop.Core
         // ---------- Aksen biru royal (Android BLUE_ACCENT / PRIMARY) ----------
         public static Color ACCENT => T("#1652F6", "#1D56FF");      // Android BLUE_ACCENT
         public static Color ACCENT_DARK => T("#0F43D6", "#1647E0");
-        public static Color ACCENT_LIGHT => T("#1652F6", "#1D56FF"); // Android ON_PRIMARY_C
+        public static Color ACCENT_LIGHT => T("#1652F6", "#83A2FF"); // Android ON_PRIMARY_C; gelap = OnDark(ACCENT): kontras ≥ 6:1 di BLUE_BG/SURFACE gelap (dulu #1D56FF, 2,7:1)
         public static Color BRAND => H("#0037FF");                     // ubin logo (sama dengan ikon aplikasi)
         public static Color VIOLET => T("#72539E", "#C2A9E6");
         public static Color BLUE_BG => T("#E8EEFF", "#19254D");      // Android PRIMARY_C
@@ -615,12 +615,7 @@ namespace DepupOfficeDesktop.Core
                     return;
 
                 case ComboBox cb:
-                    if (c.BackColor == SystemColors.Window)
-                    {
-                        c.BackColor = FIELD;
-                        c.ForeColor = TEXT;
-                        cb.FlatStyle = FlatStyle.Flat;
-                    }
+                    if (c.BackColor == SystemColors.Window) StyleCombo(cb);
                     return;
 
                 case ListBox:
@@ -707,6 +702,40 @@ namespace DepupOfficeDesktop.Core
             g.RowHeadersDefaultCellStyle.BackColor = SURFACE2;
             g.RowHeadersDefaultCellStyle.ForeColor = MUTED;
             g.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+        }
+
+        /// <summary>
+        /// ComboBox ikut tema. Mode terang: gaya Flat. Mode gelap: tema gelap bawaan Windows (DarkMode_CFD) untuk kotak
+        /// &amp; tombol panah, plus scrollbar gelap di daftar pilihannya. Gaya Flat tidak dipakai di mode gelap karena
+        /// menggambar garis tepi dan tombol panah dengan warna sistem (putih) di atas isian gelap.
+        /// </summary>
+        public static void StyleCombo(ComboBox cb)
+        {
+            cb.BackColor = FIELD;
+            cb.ForeColor = TEXT;
+            if (!Dark)
+            {
+                cb.FlatStyle = FlatStyle.Flat;
+                return;
+            }
+            cb.FlatStyle = FlatStyle.System;   // tema bawaan butuh gambar native, bukan adaptor Flat WinForms
+            cb.HandleCreated -= OnDarkComboHandleCreated;
+            cb.HandleCreated += OnDarkComboHandleCreated;   // berlaku lagi bila handle dibuat ulang
+            if (cb.IsHandleCreated) OnDarkComboHandleCreated(cb, EventArgs.Empty);
+        }
+
+        private static void OnDarkComboHandleCreated(object? sender, EventArgs e)
+        {
+            if (sender is not ComboBox cb || !Dark) return;
+            try
+            {
+                SetWindowTheme(cb.Handle, "DarkMode_CFD", null);
+                var info = new COMBOBOXINFO { cbSize = Marshal.SizeOf<COMBOBOXINFO>() };
+                if (GetComboBoxInfo(cb.Handle, ref info) && info.hwndList != IntPtr.Zero)
+                    SetWindowTheme(info.hwndList, "DarkMode_Explorer", null);
+                cb.Invalidate(true);
+            }
+            catch { /* tema gelap tidak didukung OS: tetap berfungsi dengan tampilan bawaan */ }
         }
 
         /// <summary>Scrollbar gelap gaya Windows Explorer mode gelap (diabaikan bila tidak didukung OS).</summary>
@@ -807,5 +836,18 @@ namespace DepupOfficeDesktop.Core
 
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         private static extern int SetWindowTheme(IntPtr hWnd, string? pszSubAppName, string? pszSubIdList);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct COMBOBOXINFO
+        {
+            public int cbSize;
+            public int itemLeft, itemTop, itemRight, itemBottom;
+            public int buttonLeft, buttonTop, buttonRight, buttonBottom;
+            public int stateButton;
+            public IntPtr hwndCombo, hwndItem, hwndList;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetComboBoxInfo(IntPtr hwndCombo, ref COMBOBOXINFO pcbi);
     }
 }

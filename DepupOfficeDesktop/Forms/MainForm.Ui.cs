@@ -658,7 +658,7 @@ namespace DepupOfficeDesktop.Forms
                 ("pdf", Theme.RED, Theme.RED_BG, "PDF", () => PickAndOpenFile(Ui.FilterPdf)),
                 ("doc", Theme.SKY, Theme.SKY_BG, "Word", () => PickAndOpenFile("Word (*.docx;*.txt)|*.docx;*.txt")),
                 ("sheet", Theme.TEAL, Theme.TEAL_BG, "Excel", () => PickAndOpenFile(Ui.FilterSheets)),
-                ("folder", Theme.ACCENT, Theme.BLUE_BG, "Lainnya", OpenAnyMenu),
+                ("folder", Theme.ACCENT_LIGHT, Theme.BLUE_BG, "Lainnya", OpenAnyMenu),
             };
             int qw = w / qs.Length;
             for (int i = 0; i < qs.Length; i++)
@@ -943,7 +943,7 @@ namespace DepupOfficeDesktop.Forms
             // Android fileRow: iconBtn penanda (ic_bookmark / ic_bookmark_off) + iconBtn ⋮ (ic_more), tanpa latar
             void StyleStar(IconButton b, bool on)
             {
-                b.SetIcon(on ? "bookmark" : "bookmark_off", on ? Theme.ACCENT : Theme.MUTED, on ? $"Hapus penanda {e.FileName}" : $"Tandai {e.FileName}");
+                b.SetIcon(on ? "bookmark" : "bookmark_off", on ? Theme.ACCENT_LIGHT : Theme.MUTED, on ? $"Hapus penanda {e.FileName}" : $"Tandai {e.FileName}");
                 _navTips.SetToolTip(b, on ? "Hapus penanda" : "Tandai");
             }
             var btnStar = new IconButton("bookmark_off", Theme.MUTED, "", 22);
@@ -1283,10 +1283,10 @@ namespace DepupOfficeDesktop.Forms
 
             p.Controls.Add(CreateSectionHeader("Usaha & UMKM", "", w));
             p.Controls.Add(CreateGrid(w, 240,
-                tw => CreateFeatureTile(tw, "Nota / Kuitansi Toko", "Nomor otomatis, hitung total, stempel toko", "", Theme.ACCENT, Theme.BLUE_BG, InvoiceFlow),
+                tw => CreateFeatureTile(tw, "Nota / Kuitansi Toko", "Nomor otomatis, hitung total, stempel toko", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, InvoiceFlow),
                 tw => CreateFeatureTile(tw, "Katalog Produk", "Katalog jualan / portofolio dengan foto", "", Theme.INDIGO, Theme.INDIGO_BG, CatalogFlow),
                 tw => CreateFeatureTile(tw, "Jadwal & Agenda", "Perencana tugas siap cetak", "", Theme.TEAL, Theme.TEAL_BG, ScheduleFlow),
-                tw => CreateFeatureTile(tw, "Label Harga & Barcode", "Code 128, EAN-13, QR • lembar A4", "", Theme.ACCENT, Theme.BLUE_BG, PriceTagFlow),
+                tw => CreateFeatureTile(tw, "Label Harga & Barcode", "Code 128, EAN-13, QR • lembar A4", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, PriceTagFlow),
                 tw => CreateFeatureTile(tw, "Pembuat Pasfoto", "2×3, 3×4, 4×6 • latar merah/biru • cetak A4", "", Theme.INDIGO, Theme.INDIGO_BG, IdPhotoFlow),
                 tw => CreateFeatureTile(tw, "Grafik dari Excel", "Batang, lingkaran, garis → PDF laporan", "", Theme.TEAL, Theme.TEAL_BG, ChartFlow)));
         }
@@ -1308,7 +1308,7 @@ namespace DepupOfficeDesktop.Forms
                 if (ofd.ShowDialog(this) == DialogResult.OK)
                     QuickProcessDroppedFiles(new[] { ofd.FileName });
             }
-            var pickRow = Row(CardIcon.Upload, Theme.ACCENT, Theme.BLUE_BG, "Pilih berkas dulu", "PDF atau foto — lalu pilih tindakannya. Bisa juga seret berkas ke jendela ini.", PickFileForQuickProcess);
+            var pickRow = Row(CardIcon.Upload, Theme.ACCENT_LIGHT, Theme.BLUE_BG, "Pilih berkas dulu", "PDF atau foto — lalu pilih tindakannya. Bisa juga seret berkas ke jendela ini.", PickFileForQuickProcess);
             var pickCard = CreateListCard(w, new[] { pickRow });
             pickCard.Margin = new Padding(0, 0, 0, S(4));
             p.Controls.Add(pickCard);
@@ -1362,22 +1362,22 @@ namespace DepupOfficeDesktop.Forms
             p.Controls.Add(CreateGrid(w, 240,
                 tw => CreateFeatureTile(tw, "Pustaka TTD & Stempel", "Kelola & simpan tanda tangan & stempel", "", Theme.SUCCESS, Theme.SUCCESS_BG, () => Ui.PickStamp(this, manageOnly: true)),
                 tw => CreateFeatureTile(tw, "Tanda tangan PDF", "Goreskan TTD lalu tempel ke halaman", "", Theme.SUCCESS, Theme.SUCCESS_BG, SignExistingPdfFlow),
-                tw => CreateFeatureTile(tw, "Dokumen Terlindungi", "Password, anti-kopi, anti-cetak & sampul DepUp", "Utama", Theme.ACCENT, Theme.BLUE_BG, ProtectedDocFlow),
-                tw => CreateFeatureTile(tw, "Password PDF AES-256", "Kunci PDF tanpa mengubah jadi gambar", "", Theme.ACCENT, Theme.BLUE_BG, PasswordPdfFlow),
-                tw => CreateFeatureTile(tw, "Anti-kopi & anti-cetak", "Bisa dibuka, tapi salin/cetak dikunci", "", Theme.ACCENT, Theme.BLUE_BG, RestrictPdfFlow),
-                tw => CreateFeatureTile(tw, "Kunci berkas", "Enkripsi ke Brankas AES-256", "", Theme.ACCENT, Theme.BLUE_BG, () =>
+                tw => CreateFeatureTile(tw, "Dokumen Terlindungi", "Password, anti-kopi, anti-cetak & sampul DepUp", "Utama", Theme.ACCENT_LIGHT, Theme.BLUE_BG, ProtectedDocFlow),
+                tw => CreateFeatureTile(tw, "Password PDF AES-256", "Kunci PDF tanpa mengubah jadi gambar", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, PasswordPdfFlow),
+                tw => CreateFeatureTile(tw, "Anti-kopi & anti-cetak", "Bisa dibuka, tapi salin/cetak dikunci", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, RestrictPdfFlow),
+                tw => CreateFeatureTile(tw, "Kunci berkas", "Enkripsi ke Brankas AES-256", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, () =>
                 {
                     using var ofd = new OpenFileDialog { Title = "Pilih Berkas untuk Dienkripsi ke Brankas", Filter = "Semua Berkas (*.*)|*.*" };
                     if (ofd.ShowDialog(this) == DialogResult.OK) LockFileIntoVaultFlow(ofd.FileName);
                 }),
-                tw => CreateFeatureTile(tw, "QR Code", "Pindai dari gambar atau buat QR", "", Theme.ACCENT, Theme.BLUE_BG, ShowQrManagerDialog)));
+                tw => CreateFeatureTile(tw, "QR Code", "Pindai dari gambar atau buat QR", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, ShowQrManagerDialog)));
 
             p.Controls.Add(CreateSectionHeader("Baca & bagikan", "", w));
             p.Controls.Add(CreateGrid(w, 240,
                 tw => CreateFeatureTile(tw, "Baca lantang", "Bacakan dokumen, offline (ID & EN)", "", Theme.SKY, Theme.SKY_BG, PickAndOpenSupportedFile),
                 tw => CreateFeatureTile(tw, "Ringkas dokumen", "Poin-poin utama → PDF ringkasan", "", Theme.TEAL, Theme.TEAL_BG, SummarizerFlow),
-                tw => CreateFeatureTile(tw, "Cetak", "Printer atau simpan PDF", "", Theme.ACCENT, Theme.BLUE_BG, QuickPrintFlow),
-                tw => CreateFeatureTile(tw, "Simpan salinan", "Salin berkas ke folder Salinan milik Depup Office", "", Theme.ACCENT, Theme.BLUE_BG, SaveDocumentCopyFlow),
+                tw => CreateFeatureTile(tw, "Cetak", "Printer atau simpan PDF", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, QuickPrintFlow),
+                tw => CreateFeatureTile(tw, "Simpan salinan", "Salin berkas ke folder Salinan milik Depup Office", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, SaveDocumentCopyFlow),
                 tw => CreateFeatureTile(tw, "Salin untuk dibagikan", "Tempel ke WhatsApp Desktop, email, atau folder", "", Theme.SUCCESS, Theme.SUCCESS_BG, () =>
                 {
                     using var ofd = new OpenFileDialog { Title = "Pilih Berkas untuk Dibagikan", Filter = "Semua Berkas (*.*)|*.*" };
@@ -1409,7 +1409,7 @@ namespace DepupOfficeDesktop.Forms
                 Section("Keamanan");
                 Add(CreateListCard(cw, new[]
                 {
-                    Row(CardIcon.Lock, Theme.ACCENT, Theme.BLUE_BG, "Brankas pribadi", $"{vaultFiles.Count} berkas · terkunci PIN, AES-256-GCM", () => { using var vf = new VaultForm(); vf.ShowDialog(this); RenderCurrentTab(); }),
+                    Row(CardIcon.Lock, Theme.ACCENT_LIGHT, Theme.BLUE_BG, "Brankas pribadi", $"{vaultFiles.Count} berkas · terkunci PIN, AES-256-GCM", () => { using var vf = new VaultForm(); vf.ShowDialog(this); RenderCurrentTab(); }),
                     Row(CardIcon.Shield, Theme.SUCCESS, Theme.SUCCESS_BG, "Privasi & tentang aplikasi", "Bagaimana data Anda dijaga", OpenPrivacyPolicyForm),
                 }));
 
@@ -1517,7 +1517,7 @@ namespace DepupOfficeDesktop.Forms
                 Add(CreateListCard(cw, new[]
                 {
                     Row(CardIcon.Heart, Theme.ERROR, Theme.ERROR_BG, "Dukung developer", "Donasi sukarela — semua fitur tetap gratis", ShowDonationDialog),
-                    Row(CardIcon.Mail, Theme.ACCENT, Theme.BLUE_BG, "Kirim masukan", PrivacyManager.DeveloperEmail, PrivacyManager.OpenDeveloperEmail)
+                    Row(CardIcon.Mail, Theme.ACCENT_LIGHT, Theme.BLUE_BG, "Kirim masukan", PrivacyManager.DeveloperEmail, PrivacyManager.OpenDeveloperEmail)
                 }));
                 col.Height = y;
                 return col;

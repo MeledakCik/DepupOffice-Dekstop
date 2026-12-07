@@ -236,7 +236,8 @@ namespace DepupOfficeDesktop.Forms
             col.Controls.Add(new Label { Text = name, Font = Theme.FontBody(9.5f), ForeColor = Theme.MUTED, AutoSize = false, Width = iw, Height = S(20), AutoEllipsis = true, UseMnemonic = false });
 
             H("Printer");
-            _printer = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = iw, Font = Theme.FontBody(10f), FlatStyle = FlatStyle.Flat, BackColor = Theme.FIELD, ForeColor = Theme.TEXT };
+            _printer = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = iw, Font = Theme.FontBody(10f) };
+            Theme.StyleCombo(_printer);
             string def = new PrinterSettings().PrinterName;
             foreach (string p in PrinterSettings.InstalledPrinters) _printer.Items.Add(p);
             _printer.SelectedItem = _printer.Items.Contains(def) ? def : _printer.Items[0];
@@ -279,7 +280,8 @@ namespace DepupOfficeDesktop.Forms
             Note("Tersusun 1-2-3, 1-2-3");
 
             H("Ukuran kertas");
-            _paperBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = iw, Font = Theme.FontBody(10f), FlatStyle = FlatStyle.Flat, BackColor = Theme.FIELD, ForeColor = Theme.TEXT };
+            _paperBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = iw, Font = Theme.FontBody(10f) };
+            Theme.StyleCombo(_paperBox);
             foreach (var p in Papers) _paperBox.Items.Add($"{p.Label}  ({p.Size})");
             _paperBox.SelectedIndex = _paper;
             _paperBox.SelectedIndexChanged += (s, e) => { _paper = _paperBox.SelectedIndex; Refresh1(); };

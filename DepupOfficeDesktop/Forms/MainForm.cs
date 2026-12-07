@@ -498,25 +498,16 @@ namespace DepupOfficeDesktop.Forms
                 return;
             }
 
-            using var dlg = new Form
-            {
-                Text = $"Olah Berkas PDF: {Path.GetFileName(first)}",
-                Size = new Size(420, 310),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false,
-                BackColor = Theme.SURFACE
-            };
-            var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new Padding(20) };
-            flow.Controls.Add(new Label { Text = "Pilih tindakan untuk berkas PDF ini:", Font = Theme.FontLabel(10f), AutoSize = true, Margin = new Padding(0, 0, 0, 10) });
+            // Dlg: tinggi mengikuti isi & skala layar (dulu 420×310 px tetap sehingga tombol terakhir terpotong)
+            Action? chosen = null;
+            using var dlg = new Dlg("Olah berkas PDF", Path.GetFileName(first), 470);
+            dlg.Label("Pilih tindakan untuk berkas PDF ini:", false, Theme.MUTED, 0);
 
             void AddAct(string label, Action act)
             {
-                var b = Theme.CreateButton(label, false, Theme.ACCENT, 38, 360);
-                b.Margin = new Padding(0, 0, 0, 8);
-                b.Click += (s, e) => { dlg.Close(); act(); };
-                flow.Controls.Add(b);
+                var b = Theme.CreateButton(label, false, Theme.ACCENT, Theme.S(40), dlg.InnerWidth);
+                b.Click += (s, e) => { chosen = act; dlg.Close(); };
+                dlg.Add(b);
             }
             AddAct("📖 Buka di Pembaca PDF (Eye-Care Reader)", () => OpenDocument(first));
             AddAct("✂️ Pisah Halaman PDF", () => SplitPdfFlowForFile(first));
@@ -530,9 +521,10 @@ namespace DepupOfficeDesktop.Forms
                 MessageBox.Show(this, $"{n} halaman disimpan sebagai JPG di:\n{AppStorage.PicturesDir}", "PDF ke JPG", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             AddAct("✍️ Bubuhkan Tanda Tangan Digital", () => SignPdfForFile(first));
+            dlg.Action("Batal", false, dlg.Close, Theme.TEXT);
 
-            dlg.Controls.Add(flow);
-            ShowScaledDialog(dlg);
+            dlg.ShowDialog(this);
+            chosen?.Invoke();   // jalankan setelah dialog pilihan tertutup
         }
 
         // --- 1. Gabung PDF ---
@@ -994,8 +986,15 @@ namespace DepupOfficeDesktop.Forms
                 vf.ShowDialog(this);
                 if (!VaultManager.HasPin()) return;
             }
-            VaultManager.EncryptFile(filePath);
+            VaultForm.LockedOriginal locked;
+            try { locked = VaultForm.LockIntoVault(filePath); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"\"{Path.GetFileName(filePath)}\" tidak bisa dikunci ke Brankas.\n\n{ex.Message}", "Brankas AES-256", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
             Theme.Toast(this, $"✓ '{Path.GetFileName(filePath)}' berhasil dienkripsi AES-256 ke Brankas!");
+            VaultForm.OfferDeleteOriginals(this, new[] { locked });
             RenderCurrentTab();
         }
 
@@ -1294,11 +1293,18 @@ namespace DepupOfficeDesktop.Forms
                         bDel.Location = new Point(592, 17);
                         bDel.Click += (s, e) =>
                         {
-                            if (MessageBox.Show(dlg, $"Hapus '{fi.Name}' dari perangkat?", "Hapus Berkas", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                            if (MessageBox.Show(dlg, $"Pindahkan \"{fi.Name}\" ke Recycle Bin?\nBerkas masih bisa dipulihkan dari Recycle Bin selama belum dikosongkan.",
+                                    "Hapus Berkas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                            try
                             {
-                                fi.Delete();
+                                if (!RecycleBin.MoveFile(fi.FullName, dlg.Handle)) return;
                                 RenderFolderList();
                                 RenderCurrentTab();
+                                Theme.Toast(dlg, $"\"{fi.Name}\" dipindahkan ke Recycle Bin.");
+                            }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                MessageBox.Show(dlg, $"Berkas tidak bisa dihapus: {ex.Message}", "Hapus Berkas", MessageBoxButtons.OK, MessageBoxIcon.Error);
                             }
                         };
 
@@ -1347,66 +1353,25 @@ namespace DepupOfficeDesktop.Forms
             dlg.ShowDialog(this);
         }
 
+        /// <summary>
+        /// Tentang aplikasi. Memakai Dlg agar tinggi & lebar mengikuti isi dan skala layar
+        /// (dulu 560×360 px tetap sehingga tombolnya terpotong di skala 150%).
+        /// </summary>
         private void ShowAboutDialog()
         {
-            using var dlg = new Form
-            {
-                Text = "Tentang Depup Office Desktop v" + Theme.AppVersion,
-                Size = new Size(560, 360),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false,
-                BackColor = Theme.SURFACE
-            };
-
-            var pad = new Panel { Dock = DockStyle.Fill, Padding = new Padding(24) };
-
-            var lblTitle = new Label
-            {
-                Text = "🚀 Depup Office Desktop v" + Theme.AppVersion,
-                Font = Theme.FontHead(15f),
-                ForeColor = Theme.ACCENT,
-                Location = new Point(24, 18),
-                AutoSize = true
-            };
-
-            var lblCompliance = new Label
-            {
-                Text = PrivacyManager.ComplianceSummaryText,
-                Font = Theme.FontLabel(10f),
-                ForeColor = Theme.TEXT,
-                Location = new Point(24, 56),
-                Size = new Size(495, 60)
-            };
-
-            var lblDetails = new Label
-            {
-                Text = $"• Email Developer: {PrivacyManager.DeveloperEmail}\n" +
-                       $"• Link Donasi Resmi: {PrivacyManager.OfficialSaweriaUrl}\n" +
-                       $"• Link Privacy Policy Resmi: {PrivacyManager.OfficialPrivacyUrl}\n" +
-                       $"• File Privacy Policy Offline: {PrivacyManager.GetPrivacyHtmlPath()}",
-                Font = Theme.FontBody(9.5f),
-                ForeColor = Theme.MUTED,
-                Location = new Point(24, 124),
-                Size = new Size(495, 90)
-            };
-
-            var btnPrivacy = Theme.CreateButton("🛡️ Buka Privacy Policy", false, Theme.ACCENT, 38, 160);
-            btnPrivacy.Location = new Point(24, 232);
-            btnPrivacy.Click += (s, e) => { dlg.Close(); OpenPrivacyPolicyForm(); };
-
-            var btnSaweria = Theme.CreateButton("Dukung Developer ❤️", true, Theme.RED, 38, 175);
-            btnSaweria.Location = new Point(194, 232);
-            btnSaweria.Click += (s, e) => PrivacyManager.OpenSaweriaDonation();
-
-            var btnEmail = Theme.CreateButton("✉️ Kontak Developer", false, Theme.TEAL, 38, 145);
-            btnEmail.Location = new Point(379, 232);
-            btnEmail.Click += (s, e) => PrivacyManager.OpenDeveloperEmail();
-
-            pad.Controls.AddRange(new Control[] { lblTitle, lblCompliance, lblDetails, btnPrivacy, btnSaweria, btnEmail });
-            dlg.Controls.Add(pad);
-            ShowScaledDialog(dlg);
+            using var dlg = new Dlg("Tentang Depup Office Desktop", "Versi " + Theme.AppVersion, 560);
+            dlg.Label(PrivacyManager.ComplianceSummaryText, false, Theme.TEXT, 0);
+            dlg.Label($"• Email Developer: {PrivacyManager.DeveloperEmail}\n" +
+                      $"• Link Donasi Resmi: {PrivacyManager.OfficialSaweriaUrl}\n" +
+                      $"• Link Privacy Policy Resmi: {PrivacyManager.OfficialPrivacyUrl}\n" +
+                      $"• File Privacy Policy Offline: {PrivacyManager.GetPrivacyHtmlPath()}", false, Theme.MUTED, 8);
+            bool openPrivacy = false;
+            dlg.Action("Dukung Developer ❤️", true, PrivacyManager.OpenSaweriaDonation, Theme.RED);
+            dlg.Action("✉️ Kontak Developer", false, PrivacyManager.OpenDeveloperEmail, Theme.TEAL);
+            dlg.Action("🛡️ Buka Privacy Policy", false, () => { openPrivacy = true; dlg.Close(); });
+            dlg.AcceptButton = null;   // Enter tidak boleh membuka situs donasi
+            dlg.ShowDialog(this);
+            if (openPrivacy) OpenPrivacyPolicyForm();
         }
     }
 }

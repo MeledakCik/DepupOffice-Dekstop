@@ -43,9 +43,10 @@ namespace DepupOfficeDesktop.Core
             return path;
         }
 
-        public static bool Delete(string path)
+        /// <summary>Hapus tanda tangan dari pustaka lewat Recycle Bin (bisa dipulihkan). false = dibatalkan / gagal.</summary>
+        public static bool Delete(string path, IntPtr ownerHandle = default)
         {
-            try { if (Path.GetDirectoryName(Path.GetFullPath(path)) != Path.GetFullPath(Dir)) return false; File.Delete(path); return true; }
+            try { if (Path.GetDirectoryName(Path.GetFullPath(path)) != Path.GetFullPath(Dir)) return false; return RecycleBin.MoveFile(path, ownerHandle); }
             catch { return false; }
         }
 

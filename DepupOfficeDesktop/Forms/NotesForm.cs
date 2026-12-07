@@ -659,7 +659,7 @@ namespace DepupOfficeDesktop.Forms
             {
                 if (b == null) return;
                 b.BackColor = on ? Theme.BLUE_BG : Theme.SURFACE2;
-                b.ForeColor = on ? Theme.ACCENT : Theme.TEXT;
+                b.ForeColor = on ? Theme.ACCENT_LIGHT : Theme.TEXT;
                 b.AccessibleDescription = on ? "aktif" : "";
             }
             Paint(_fmtBold, _body.Has(Note.BOLD));

@@ -189,8 +189,9 @@ namespace DepupOfficeDesktop.Forms
             string initialTitle = LoadInitialMatrix();
 
             Text = "Editor Spreadsheet Excel — Depup Office Desktop";
-            Size = new Size(1020, 720);
-            MinimumSize = new Size(780, 520);
+            Theme.SetDpi(DeviceDpi);   // seperti editor Word/Presentasi: ukuran jendela ikut skala layar (dulu 1020×720 px mentah)
+            Size = new Size(Theme.S(1180), Theme.S(820));
+            MinimumSize = new Size(Theme.S(780), Theme.S(520));
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Theme.BG;
 
@@ -339,7 +340,7 @@ namespace DepupOfficeDesktop.Forms
             _redoBtn = topBar.AddQuick("redo", "Ulangi (Ctrl+Y)", Redo);
             topBar.AddQuick("more", "Opsi lain", () => ShowMoreMenu(_redoBtn!));
             topBar.AddAction("Cetak", "Cetak spreadsheet", false, PrintSheet);
-            var btnExport = topBar.AddAction("Ekspor", "Ekspor lembar kerja (.xlsx / .csv / PDF)", true, SaveSpreadsheet);
+            var btnExport = topBar.AddAction("Ekspor", "Ekspor lembar kerja (.xlsx / .csv / PDF)", true, () => SaveSpreadsheet());
             btnExport.AccessibleName = "Ekspor lembar kerja";
             PaintUndo();
 
@@ -1818,9 +1819,10 @@ namespace DepupOfficeDesktop.Forms
             return formulas;
         }
 
-        private void SaveSpreadsheet()
+        /// <summary>Ekspor/simpan lembar kerja. true = berkas tersimpan (dipakai juga oleh dialog tutup "Simpan").</summary>
+        private bool SaveSpreadsheet()
         {
-            if (!_grid.EndEdit()) return;
+            if (!_grid.EndEdit()) return false;
             string title = string.IsNullOrWhiteSpace(_sheetTitleEt.Text) ? "Spreadsheet_Excel" : _sheetTitleEt.Text.Trim();
             string defaultName = _sourceName == null ? AppStorage.BaseName(title) : _sourceName + "_edit";
 
@@ -1831,7 +1833,7 @@ namespace DepupOfficeDesktop.Forms
                 FileName = $"{defaultName}.xlsx",
                 Filter = "Excel Workbook (*.xlsx)|*.xlsx|CSV Comma Delimited (*.csv)|*.csv"
             };
-            if (sfd.ShowDialog(this) != DialogResult.OK) return;
+            if (sfd.ShowDialog(this) != DialogResult.OK) return false;
 
             string outPath = sfd.FileName;
             string pdfPath = Path.ChangeExtension(outPath, ".pdf");
@@ -1869,7 +1871,7 @@ namespace DepupOfficeDesktop.Forms
                         File.Move(temp, outPath, overwrite: true);
                     }
                     finally { if (File.Exists(temp)) File.Delete(temp); }
-                })) return;
+                })) return false;
 
                 _dirty = false;
                 AppStorage.AddRecent(outPath);
@@ -1877,7 +1879,8 @@ namespace DepupOfficeDesktop.Forms
 
                 string pdfText = $"LAPORAN SPREADSHEET EXCEL\nJudul: {title}\n\n" +
                                  string.Join("\n", exportRows.Select(r => string.Join("  |  ", r)));
-                if (!Ui.Busy(this, "Membuat salinan PDF…", _ => PdfEngine.TextToPdf(pdfText, pdfPath))) return;
+                // lembar kerja sudah tersimpan; salinan PDF hanya pelengkap
+                if (!Ui.Busy(this, "Membuat salinan PDF…", _ => PdfEngine.TextToPdf(pdfText, pdfPath))) return true;
                 AppStorage.AddRecent(pdfPath);
 
                 MessageBox.Show(
@@ -1886,20 +1889,27 @@ namespace DepupOfficeDesktop.Forms
                     "Spreadsheet Berhasil Diekspor",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
+                return true;
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, $"Gagal mengekspor spreadsheet: {ex.Message}", "Gagal", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
             }
         }
+
+        private string DocumentName =>
+            _sourceFilePath != null ? Path.GetFileName(_sourceFilePath)
+            : string.IsNullOrWhiteSpace(_sheetTitleEt.Text) ? "Spreadsheet baru" : _sheetTitleEt.Text.Trim();
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             _grid.EndEdit();
-            if (_dirty && e.CloseReason == CloseReason.UserClosing &&
-                MessageBox.Show(this, "Tutup spreadsheet tanpa menyimpan perubahan?", "Editor Spreadsheet",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-                e.Cancel = true;
+            if (_dirty && Ui.ShouldAskToSave(e))
+            {
+                var choice = Ui.AskSaveChanges(this, DocumentName);
+                if (choice == SaveChoice.Cancel || (choice == SaveChoice.Save && !SaveSpreadsheet())) { e.Cancel = true; return; }
+            }
             base.OnFormClosing(e);
         }
     }

@@ -65,7 +65,7 @@ namespace DepupOfficeDesktop.Controls
     /// </summary>
     public sealed class FieldCapsule : Panel
     {
-        public Color FocusColor { get; set; } = Theme.ACCENT;
+        public Color FocusColor { get; set; } = Theme.ACCENT_LIGHT;
         public Color Fill { get; set; } = Theme.SURFACE;
 
         public FieldCapsule()

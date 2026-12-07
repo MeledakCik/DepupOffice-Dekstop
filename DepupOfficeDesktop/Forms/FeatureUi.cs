@@ -116,7 +116,8 @@ namespace DepupOfficeDesktop.Forms
         public ComboBox Choice(string label, IEnumerable<string> items, int selected = 0)
         {
             if (!string.IsNullOrEmpty(label)) Label(label);
-            var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = Theme.FontBody(10f), FlatStyle = FlatStyle.Flat, BackColor = Theme.FIELD, ForeColor = Theme.TEXT };
+            var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = Theme.FontBody(10f) };
+            Theme.StyleCombo(c);
             c.Items.AddRange(items.Cast<object>().ToArray());
             if (c.Items.Count > 0) c.SelectedIndex = Math.Clamp(selected, 0, c.Items.Count - 1);
             return Add(c);
@@ -157,10 +158,35 @@ namespace DepupOfficeDesktop.Forms
         }
     }
 
+    /// <summary>Jawaban dialog "Simpan perubahan?" (<see cref="Ui.AskSaveChanges"/>).</summary>
+    internal enum SaveChoice { Save, Discard, Cancel }
+
     /// <summary>Utilitas UI fitur: pilih berkas, minta teks, proses latar dengan progres, pratinjau gambar.</summary>
     internal static class Ui
     {
         private static int S(int v) => Theme.S(v);
+
+        /// <summary>Perlu bertanya sebelum menutup editor? (tidak bila penutupan sudah dibatalkan atau diakhiri Task Manager).</summary>
+        public static bool ShouldAskToSave(FormClosingEventArgs e) => !e.Cancel && e.CloseReason != CloseReason.TaskManagerClosing;
+
+        /// <summary>
+        /// Dialog seragam semua editor sebelum menutup dokumen yang berubah: Simpan / Jangan simpan / Batal
+        /// (Enter = Simpan, Esc = Batal). Tombolnya berlabel kata kerja, jadi artinya tidak bergantung pada "Ya / Tidak".
+        /// </summary>
+        public static SaveChoice AskSaveChanges(IWin32Window owner, string documentName, string? detail = null, string saveText = "Simpan",
+            string? message = null, string title = "Simpan perubahan?")
+        {
+            using var d = new Dlg(title, "", 470);
+            string text = message ?? $"“{documentName}” punya perubahan yang belum disimpan. Kalau tidak disimpan, perubahan itu hilang.";
+            if (!string.IsNullOrEmpty(detail)) text += "\n\n" + detail;
+            d.Label(text, false, Theme.TEXT, 0);
+            var choice = SaveChoice.Cancel;
+            d.Action(saveText, true, () => { choice = SaveChoice.Save; d.Close(); });
+            d.Action("Jangan simpan", false, () => { choice = SaveChoice.Discard; d.Close(); }, Theme.TEXT);
+            d.Action("Batal", false, d.Close, Theme.TEXT);
+            d.ShowDialog(owner);
+            return choice;
+        }
 
         public const string FilterPdf = "PDF (*.pdf)|*.pdf";
         public const string FilterImages = "Gambar (*.jpg;*.jpeg;*.png;*.bmp;*.webp)|*.jpg;*.jpeg;*.png;*.bmp;*.webp";
@@ -314,8 +340,10 @@ namespace DepupOfficeDesktop.Forms
                     var m = new ContextMenuStrip();
                     m.Items.Add("Hapus dari pustaka", null, (s, e) =>
                     {
-                        if (MessageBox.Show(d, $"Hapus \"{Path.GetFileNameWithoutExtension(p)}\" dari pustaka?", "Pustaka TTD", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                        SignatureLibrary.Delete(p); Refresh();
+                        if (MessageBox.Show(d, $"Pindahkan \"{Path.GetFileNameWithoutExtension(p)}\" dari pustaka ke Recycle Bin?", "Pustaka TTD", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                        if (!SignatureLibrary.Delete(p, d.Handle) && File.Exists(p))
+                            MessageBox.Show(d, "Tanda tangan tidak bisa dihapus. Mungkin berkasnya sedang dipakai aplikasi lain.", "Pustaka TTD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        Refresh();
                     });
                     pb.ContextMenuStrip = m;
                     lib.Controls.Add(pb);

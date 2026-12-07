@@ -587,6 +587,25 @@ public sealed class ScanEditForm : Form
         AppStorage.SetLastJob(title, path);
     }
 
+    /// <summary>
+    /// Seperti editor lain: jangan menutup Studio diam-diam sebelum hasil diekspor. Foto kamera hanya disimpan sementara
+    /// selama sesi pindai, jadi menutup tanpa ekspor membuang foto itu beserta potongan, filter, dan urutan halaman.
+    /// </summary>
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        bool exported = OutputFilePath != null || OutputJpgCount > 0;
+        if (!exported && _pages.Count > 0 && Ui.ShouldAskToSave(e))
+        {
+            var choice = Ui.AskSaveChanges(this, "Hasil pindai", title: "Simpan hasil pindai?", saveText: "Simpan…",
+                message: $"{_pages.Count} halaman hasil pindai belum disimpan. Kalau Studio Pindai ditutup sekarang, foto dari kamera " +
+                         "beserta potongan, filter, dan urutan halaman akan hilang.",
+                detail: "“Simpan…” membuka pilihan format: PDF, Word, atau JPG.");
+            if (choice == SaveChoice.Cancel) { e.Cancel = true; return; }
+            if (choice == SaveChoice.Save) { e.Cancel = true; BeginInvoke(new Action(ShowExport)); return; }
+        }
+        base.OnFormClosing(e);
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing) _previewTimer.Dispose();

@@ -27,6 +27,8 @@ namespace DepupOfficeDesktop.Forms
         {
             _tmpDir = Path.Combine(Path.GetTempPath(), "DepupOffice_VaultTmp");
             CleanupTmp();
+            // kunci versi lama (terikat nama pengguna@komputer) dipindahkan ke DPAPI begitu Brankas dibuka; aman bila gagal
+            try { VaultManager.MigrateLegacyKey(); } catch { }
 
             Text = "Brankas AES-256 — " + Theme.AppName;
             AutoScaleMode = AutoScaleMode.None;
@@ -197,14 +199,17 @@ namespace DepupOfficeDesktop.Forms
             };
             txtPin2.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; btnCreate.PerformClick(); } };
 
+            // PIN hanya mengunci tampilan; kunci enkripsi dilindungi Windows (DPAPI) — katakan apa adanya
             var lblWarn = new Label
             {
-                Text = "Simpan PIN ini baik-baik. Berkas di Brankas dienkripsi AES-256-GCM dan PIN tidak bisa di-reset.",
+                Text = "Ingat PIN ini: tidak ada fitur reset. Isi Brankas dienkripsi AES-256-GCM dengan kunci yang terikat ke akun Windows ini, " +
+                       "jadi hanya bisa dibuka dari akun ini. Simpan juga cadangan berkas penting di tempat lain.",
                 Font = Theme.FontBody(9f),
                 ForeColor = Theme.AMBER,
                 Location = new Point(S(24), S(240)),
-                Size = new Size(inner, S(48))
             };
+            lblWarn.Size = new Size(inner, lblWarn.GetPreferredSize(new Size(inner, 0)).Height);
+            card.Height = lblWarn.Bottom + S(24);
 
             card.Controls.AddRange(new Control[] { lblInfo, lblHint, txtPin1, txtPin2, btnCreate, lblWarn });
             ShowCentered(card);
@@ -350,21 +355,23 @@ namespace DepupOfficeDesktop.Forms
             btnDel.Location = new Point(bx + (bw + S(8)) * 2, S(19));
             btnDel.Click += (s, e) =>
             {
-                if (MessageBox.Show(this, $"Hapus permanen '{disp}' dari Brankas?\nBerkas terenkripsi ini tidak bisa dipulihkan.", "Hapus dari Brankas", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                if (MessageBox.Show(this, $"Pindahkan \"{disp}\" dari Brankas ke Recycle Bin?\nBerkas tetap terenkripsi dan bisa dipulihkan dari Recycle Bin selama belum dikosongkan.",
+                        "Hapus dari Brankas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                     return;
                 try
                 {
-                    fi.Delete();
+                    if (!RecycleBin.MoveFile(fi.FullName, Handle)) return;
                     ShowVaultListView();
+                    Theme.Toast(this, $"\"{disp}\" dipindahkan ke Recycle Bin.");
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     MessageBox.Show(this, $"Berkas tidak dapat dihapus: {ex.Message}", "Brankas", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             };
             btnOpen.AccessibleName = "Buka (didekripsi sementara)";
             btnExport.AccessibleName = "Ekspor salinan terdekripsi";
-            btnDel.AccessibleName = "Hapus permanen dari Brankas";
+            btnDel.AccessibleName = "Hapus dari Brankas (ke Recycle Bin)";
 
             row.Controls.AddRange(new Control[] { chip, lblName, lblMeta, btnOpen, btnExport, btnDel });
             row.AttachHover();
@@ -380,23 +387,96 @@ namespace DepupOfficeDesktop.Forms
                 Filter = "Semua Berkas (*.*)|*.*"
             };
             if (ofd.ShowDialog(this) != DialogResult.OK) return;
-            int ok = 0;
+            var locked = new List<LockedOriginal>();
             var failed = new List<string>();
+            string? keyError = null;
             Cursor = Cursors.WaitCursor;
             try
             {
                 foreach (string f in ofd.FileNames)
                 {
-                    try { VaultManager.EncryptFile(f); ok++; }
+                    try { locked.Add(LockIntoVault(f)); }
+                    catch (VaultKeyException ex) { keyError = ex.Message; break; }   // sama untuk semua berkas: tampilkan sekali
                     catch (Exception ex) { failed.Add($"{Path.GetFileName(f)}: {ex.Message}"); }
                 }
             }
             finally { Cursor = Cursors.Default; }
             ShowVaultListView();
-            if (failed.Count > 0)
-                MessageBox.Show(this, $"{ok} berkas terenkripsi, {failed.Count} gagal:\n\n" + string.Join("\n", failed.Take(8)), "Brankas", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (keyError != null)
+                MessageBox.Show(this, (locked.Count > 0 ? $"{locked.Count} berkas sudah terkunci, sisanya dihentikan.\n\n" : "") + keyError,
+                    "Brankas", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            else if (failed.Count > 0)
+                MessageBox.Show(this, $"{locked.Count} berkas terenkripsi, {failed.Count} gagal:\n\n" + string.Join("\n", failed.Take(8)), "Brankas", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             else
-                Theme.Toast(this, $"{ok} berkas berhasil dienkripsi ke Brankas");
+                Theme.Toast(this, $"{locked.Count} berkas berhasil dienkripsi ke Brankas");
+            OfferDeleteOriginals(this, locked);
+        }
+
+        /// <summary>Berkas asli yang sudah terkunci di Brankas, dengan ukuran &amp; waktu ubahnya saat dibaca untuk dienkripsi.</summary>
+        internal sealed record LockedOriginal(string Path, long Length, DateTime LastWriteUtc);
+
+        /// <summary>Enkripsi berkas ke Brankas (salinan terverifikasi); catat keadaan aslinya untuk tawaran hapus.</summary>
+        internal static LockedOriginal LockIntoVault(string path)
+        {
+            var info = new FileInfo(path);
+            var original = new LockedOriginal(info.FullName, info.Length, info.LastWriteTimeUtc);
+            VaultManager.EncryptFile(path);
+            return original;
+        }
+
+        /// <summary>
+        /// Setelah berkas terkunci, tawarkan menghapus berkas aslinya — kalau tidak, isinya tetap terbuka di folder asal.
+        /// Bawaannya (Enter / Esc) membiarkan berkas asli. Berkas yang berubah sejak dikunci tidak dihapus.
+        /// </summary>
+        internal static void OfferDeleteOriginals(IWin32Window owner, IReadOnlyList<LockedOriginal> originals)
+        {
+            var present = originals.Where(o => File.Exists(o.Path)).ToList();
+            if (present.Count == 0) return;
+            string where = present.Count == 1
+                ? $"“{System.IO.Path.GetFileName(present[0].Path)}” sudah terkunci di Brankas dan salinannya sudah diperiksa bisa dibuka. " +
+                  $"Berkas aslinya masih ada dan bisa dibuka siapa pun yang memakai PC ini:\n{System.IO.Path.GetDirectoryName(present[0].Path)}"
+                : $"{present.Count} berkas sudah terkunci di Brankas dan salinannya sudah diperiksa bisa dibuka. " +
+                  "Berkas aslinya masih ada di folder asalnya dan bisa dibuka siapa pun yang memakai PC ini.";
+
+            bool delete = false;
+            using (var d = new Dlg(present.Count == 1 ? "Hapus berkas asli?" : $"Hapus {present.Count} berkas asli?", "", 520))
+            {
+                d.Label(where, false, Theme.TEXT, 0);
+                d.Label("Berkas asli dihapus permanen, tidak lewat Recycle Bin, agar tidak ada salinan terbuka yang tertinggal. " +
+                        "Isi Brankas hanya bisa dibuka dari akun Windows ini.", false, Theme.MUTED);
+                d.Action("Biarkan berkas asli", true, d.Close);
+                d.Action(present.Count == 1 ? "Hapus berkas asli" : $"Hapus {present.Count} berkas asli", false, () => { delete = true; d.Close(); }, Theme.RED);
+                d.ShowDialog(owner);
+            }
+            if (!delete) return;
+
+            int removed = 0;
+            var problems = new List<string>();
+            foreach (var o in present)
+            {
+                string name = System.IO.Path.GetFileName(o.Path);
+                try
+                {
+                    var now = new FileInfo(o.Path);
+                    if (!now.Exists) continue;
+                    if (now.Length != o.Length || now.LastWriteTimeUtc != o.LastWriteUtc)
+                    {
+                        problems.Add($"{name}: berubah setelah dikunci, jadi tidak dihapus.");
+                        continue;
+                    }
+                    now.Delete();
+                    removed++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    problems.Add($"{name}: {ex.Message}");
+                }
+            }
+            if (problems.Count > 0)
+                MessageBox.Show(owner, $"{removed} berkas asli dihapus. Yang tidak dihapus (salinannya di Brankas tetap aman):\n\n" +
+                    string.Join("\n", problems.Take(8)), "Brankas", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            else if (owner is Control c)
+                Theme.Toast(c, removed == 1 ? "Berkas asli dihapus." : $"{removed} berkas asli dihapus.");
         }
 
         private void OpenEncryptedFile(FileInfo encFile)
@@ -411,7 +491,7 @@ namespace DepupOfficeDesktop.Forms
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"Gagal mendekripsi berkas: {ex.Message}", "Vault Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, $"Berkas tidak bisa dibuka.\n\n{ex.Message}", "Brankas", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -427,7 +507,7 @@ namespace DepupOfficeDesktop.Forms
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"Gagal mengekspor berkas: {ex.Message}", "Vault Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, $"Berkas tidak bisa diekspor.\n\n{ex.Message}", "Brankas", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }

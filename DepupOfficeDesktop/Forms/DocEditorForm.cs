@@ -1372,10 +1372,10 @@ namespace DepupOfficeDesktop.Forms
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (_dirty)
+            if (_dirty && Ui.ShouldAskToSave(e))
             {
-                var r = MessageBox.Show(this, $"Simpan perubahan pada \"{_displayName}\"?", "Editor Word", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                if (r == DialogResult.Cancel || (r == DialogResult.Yes && !Save())) { e.Cancel = true; return; }
+                var choice = Ui.AskSaveChanges(this, _displayName);
+                if (choice == SaveChoice.Cancel || (choice == SaveChoice.Save && !Save())) { e.Cancel = true; return; }
             }
             base.OnFormClosing(e);
         }

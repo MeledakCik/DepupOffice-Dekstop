@@ -1286,11 +1286,14 @@ namespace DepupOfficeDesktop.Forms
             return ok;
         }
 
-        private async void ExportPdfAsync()
+        private async void ExportPdfAsync() => await SavePdfAsync();
+
+        /// <summary>Simpan hasil edit sebagai PDF baru. true = tersimpan (dipakai juga oleh dialog tutup "Simpan PDF").</summary>
+        private async Task<bool> SavePdfAsync()
         {
-            if (_exporting || _pages.Count == 0) return;
+            if (_exporting || _pages.Count == 0) return false;
             _canvas.EndEdit(true);
-            if (!AskExportOptions(out bool wantOcr, out int quality)) return;
+            if (!AskExportOptions(out bool wantOcr, out int quality)) return false;
 
             string outPath = AppStorage.NamedOut("Edit_" + AppStorage.BaseName(_src), "pdf");
             string temp = outPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -1335,7 +1338,7 @@ namespace DepupOfficeDesktop.Forms
                 Text = oldTitle;
             }
 
-            if (!success) return;
+            if (!success) return false;
             SavedPath = outPath;
             _dirty = false;
             AppStorage.SetLastJob("Edit PDF", outPath);
@@ -1345,17 +1348,28 @@ namespace DepupOfficeDesktop.Forms
                 : "";
             var fi = new FileInfo(outPath);
             MessageBox.Show(this, $"✓ PDF tersimpan ({AppStorage.FmtSize(fi.Length)}):\n{outPath}{warn}", "Simpan PDF", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return true;
         }
 
         // ---------- tutup ----------
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             if (_exporting) { e.Cancel = true; return; }
-            if (_dirty && e.CloseReason == CloseReason.UserClosing)
+            if (_dirty && Ui.ShouldAskToSave(e))
             {
-                var r = MessageBox.Show(this, "Ada perubahan yang belum disimpan. Tutup tanpa menyimpan?", "Editor PDF",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                if (r != DialogResult.Yes) { e.Cancel = true; return; }
+                var choice = Ui.AskSaveChanges(this, Path.GetFileName(_src),
+                    "Hasil edit disimpan sebagai PDF baru; berkas asli tidak diubah.", "Simpan PDF");
+                if (choice == SaveChoice.Cancel) { e.Cancel = true; return; }
+                if (choice == SaveChoice.Save)
+                {
+                    // penyimpanan berjalan asinkron: batalkan penutupan ini, lalu tutup sendiri setelah PDF benar-benar tersimpan
+                    e.Cancel = true;
+                    BeginInvoke(new Action(async () =>
+                    {
+                        if (await SavePdfAsync() && !IsDisposed) Close();
+                    }));
+                    return;
+                }
             }
             base.OnFormClosing(e);
         }

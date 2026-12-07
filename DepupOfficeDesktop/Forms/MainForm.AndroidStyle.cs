@@ -23,7 +23,7 @@ namespace DepupOfficeDesktop.Forms
             Tone.Success => (Theme.SUCCESS, Theme.SUCCESS_BG),
             Tone.Error => (Theme.ERROR, Theme.ERROR_BG),
             Tone.Amber => (Theme.AMBER, Theme.AMBER_BG),     // C.AMBER / AMBER_BG
-            _ => (Theme.ACCENT, Theme.BLUE_BG),              // C.PRIMARY / PRIMARY_C
+            _ => (Theme.ACCENT_LIGHT, Theme.BLUE_BG),        // C.PRIMARY / PRIMARY_C (teks/ikon: ACCENT_LIGHT agar terbaca di mode gelap)
         };
 
         private static readonly Dictionary<string, (CardIcon icon, Tone tone)> AndroidStyle = new(StringComparer.OrdinalIgnoreCase)
