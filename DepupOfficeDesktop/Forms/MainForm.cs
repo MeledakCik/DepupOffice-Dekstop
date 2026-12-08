@@ -170,7 +170,7 @@ namespace DepupOfficeDesktop.Forms
                 // dokumen yang belum sempat disimpan saat aplikasi tertutup tidak normal
                 BeginInvoke(new Action(OfferRecovery));
             };
-            // berkas dari proses kedua yang tiba saat editor terbuka: dibuka setelah jendela utama aktif lagi
+            // berkas dari proses kedua yang tiba saat dialog terbuka: dibuka setelah jendela utama aktif lagi (lihat OpenAfter)
             Activated += (_, _) => { if (_pendingOpen != null) BeginInvoke(new Action(OpenPendingFromOtherInstance)); };
         }
 
@@ -365,10 +365,49 @@ namespace DepupOfficeDesktop.Forms
 
         private void CloseEmbeddedViewer() => _activeViewer?.Close();
 
+        /// <summary>Sedang menutup semua editor sebelum jendela ini ditutup.</summary>
+        private bool _closingEditors;
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            // editor punya jendela sendiri: tutup dulu (masing-masing menawarkan simpan), jendela ini menyusul
+            if (e.CloseReason == CloseReason.UserClosing && EditorWindows.Any)
+            {
+                e.Cancel = true;
+                if (!_closingEditors) BeginInvoke(new Action(CloseEditorsThenExit));
+                return;
+            }
             base.OnFormClosing(e);
-            if (!e.Cancel) CloseEmbeddedViewer();
+            if (e.Cancel) return;
+            // Windows dimatikan atau aplikasi ditutup paksa: editor ikut hilang, jadi salinan pemulihannya ditulis sekarang
+            if (EditorWindows.Any && AppStorage.Config.AutoRecover) EditorWindows.FlushRecovery();
+            CloseEmbeddedViewer();
+        }
+
+        private async void CloseEditorsThenExit()
+        {
+            if (_closingEditors || IsDisposed) return;
+            _closingEditors = true;
+            bool closed;
+            try { closed = await EditorWindows.CloseAllAsync(); }
+            finally { _closingEditors = false; }
+            if (closed && !IsDisposed) Close();
+        }
+
+        /// <summary>
+        /// Buka editor di jendela sendiri: jendela utama tetap bisa dipakai. Daftar berkas di sini disegarkan setiap dokumen
+        /// tersimpan dan setelah editor ditutup; <paramref name="also"/> ikut dipanggil pada saat yang sama.
+        /// </summary>
+        internal void ShowEditor(Form editor, Action? also = null) => EditorWindows.Show(editor, this, () =>
+        {
+            also?.Invoke();
+            RefreshAfterEditor();
+        });
+
+        private void RefreshAfterEditor()
+        {
+            if (IsDisposed || Disposing || _closingEditors) return;
+            RenderCurrentTab(preserveScroll: true);
         }
 
         protected override void Dispose(bool disposing)
@@ -388,26 +427,22 @@ namespace DepupOfficeDesktop.Forms
 
         private void EditDocument(string filePath)
         {
+            // sudah disunting di jendela lain: majukan jendela itu, jangan dibuka dua kali
+            if (EditorWindows.Activate(filePath)) return;
             string ext = Path.GetExtension(filePath).ToLowerInvariant();
-            if (ext is ".docx" or ".doc")
+            Form? editor = ext switch
             {
-                using var ed = new DocEditorForm(filePath);
-                ed.ShowDialog(this);
-            }
-            else if (ext is ".xlsx" or ".xls" or ".csv")
+                ".docx" or ".doc" => new DocEditorForm(filePath),
+                ".xlsx" or ".xls" or ".csv" => new SheetEditorForm(filePath),
+                ".pptx" => new SlideEditorForm(filePath),
+                _ => null
+            };
+            if (editor != null)
             {
-                using var ed = new SheetEditorForm(filePath);
-                ed.ShowDialog(this);
+                ShowEditor(editor);
+                return;
             }
-            else if (ext is ".pptx")
-            {
-                using var ed = new SlideEditorForm(filePath);
-                ed.ShowDialog(this);
-            }
-            else
-            {
-                OpenDocument(filePath);
-            }
+            OpenDocument(filePath);
             RenderCurrentTab();
         }
 
@@ -471,12 +506,15 @@ namespace DepupOfficeDesktop.Forms
 
         internal void OpenPdfEditor(string path, bool annotate = false)
         {
-            using var editor = new PdfEditorForm(path, this, annotate);
-            if (!editor.Ready) return;
-            editor.ShowDialog(this);
-            // editor sudah memberi tahu lokasi simpan (dialog/notifikasi); cukup segarkan daftar berkas
-            if (!string.IsNullOrWhiteSpace(editor.SavedPath) && File.Exists(editor.SavedPath))
-                RenderCurrentTab(preserveScroll: true);
+            if (EditorWindows.Activate(path)) return;
+            var editor = new PdfEditorForm(path, this, annotate);
+            if (!editor.Ready)
+            {
+                editor.Dispose();
+                return;
+            }
+            // editor memberi tahu lokasi simpan sendiri (dialog/notifikasi); daftar berkas di sini ikut disegarkan
+            ShowEditor(editor);
         }
 
         private void QuickProcessDroppedFiles(string[] files)

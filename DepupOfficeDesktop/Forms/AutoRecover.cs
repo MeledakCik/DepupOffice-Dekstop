@@ -7,7 +7,7 @@ using DepupOfficeDesktop.Core;
 namespace DepupOfficeDesktop.Forms
 {
     /// <summary>
-    /// Simpan otomatis untuk pemulihan, dipakai editor Word, Spreadsheet, dan Presentasi. Bukan menimpa berkas asli:
+    /// Simpan otomatis untuk pemulihan, dipakai editor Word, Spreadsheet, Presentasi, dan PDF. Bukan menimpa berkas asli:
     /// selama ada perubahan yang belum disimpan, salinan terenkripsi ditulis ke folder pemulihan (<see cref="Recovery"/>)
     /// setelah pengguna berhenti mengetik sebentar, paling sering tiap 30 detik dan paling lambat 2 menit setelah
     /// perubahan. Salinan dihapus saat dokumen disimpan atau ditutup dengan benar.
@@ -29,7 +29,7 @@ namespace DepupOfficeDesktop.Forms
         private bool _hasSnapshot, _keepOnClose;
         private int _failures;
 
-        /// <param name="kind">docx, xlsx, atau pptx.</param>
+        /// <param name="kind">docx, xlsx, pptx, atau pdf.</param>
         /// <param name="write">Tulis dokumen apa adanya ke jalur yang diberikan, tanpa mengubah keadaan editor.</param>
         /// <param name="describe">Isi data salinan: berkas asli, nama tampilan, dsb.</param>
         /// <param name="resume">Salinan yang sedang dipulihkan: dipakai ulang, jadi tetap ada bila aplikasi tertutup lagi.</param>
@@ -127,12 +127,13 @@ namespace DepupOfficeDesktop.Forms
         public void Dispose() => _timer.Dispose();
 
         /// <summary>Bilah pesan untuk dokumen hasil pemulihan.</summary>
-        public static NoticeBar RecoveredNotice(Recovery.Entry e, string? savePath)
+        /// <param name="noTarget">Kalimat bila belum ada tujuan Simpan (bawaan: dokumen yang belum pernah disimpan).</param>
+        public static NoticeBar RecoveredNotice(Recovery.Entry e, string? savePath, string? noTarget = null)
         {
             string when = e.SavedAtLocal.ToString("d MMMM yyyy 'pukul' HH.mm", new System.Globalization.CultureInfo("id-ID"));
             string next = savePath != null
                 ? $"Periksa isinya, lalu pilih Simpan untuk menimpa {Path.GetFileName(savePath)} atau Simpan sebagai untuk membuat berkas baru."
-                : "Dokumen ini belum pernah disimpan. Periksa isinya, lalu pilih Simpan untuk menentukan lokasinya.";
+                : noTarget ?? "Dokumen ini belum pernah disimpan. Periksa isinya, lalu pilih Simpan untuk menentukan lokasinya.";
             return new NoticeBar($"Dipulihkan dari salinan otomatis {when}. {next}", NoticeLevel.Info);
         }
 

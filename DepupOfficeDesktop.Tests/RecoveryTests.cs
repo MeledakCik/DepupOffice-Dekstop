@@ -34,8 +34,9 @@ public sealed class RecoveryTests : IDisposable
         var th = new Thread(() => { try { body(); } catch (Exception ex) { err = ex; } });
         th.SetApartmentState(ApartmentState.STA);
         th.Start(); th.Join();
-        if (err is TargetInvocationException { InnerException: { } inner }) throw inner;
-        if (err != null) throw err;
+        if (err is TargetInvocationException { InnerException: { } inner }) err = inner;
+        // jejak tumpukan asli dari thread STA tetap terlihat di hasil uji
+        if (err != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(err).Throw();
     }
 
     private static T Shown<T>(T f) where T : Form
@@ -203,6 +204,91 @@ public sealed class RecoveryTests : IDisposable
         back.Close(); back.Dispose();
         Assert.False(Recovery.Exists(entry.Id));        // ditutup normal tanpa menyimpan: salinan dibuang
         Recovery.CleanupExtract(entry.Id);
+    });
+
+    [Fact]
+    public void RestoredDocumentOpensInItsOwnWindowAndIsNotOfferedTwice() => Sta(() =>
+    {
+        string src = _t.Docx("notulen.docx", "Rapat pertama");
+        using var main = Shown(new MainForm());
+        for (int k = 0; k < 20; k++) { Application.DoEvents(); Thread.Sleep(10); }   // tawaran saat mulai: belum ada salinan
+
+        var ed = Shown(new DocEditorForm(src));
+        ed.MarkDirty();
+        Crash(ed);
+        var entry = Assert.Single(Recovery.Orphans());
+
+        Call(main, "RestoreRecovered", entry);
+        var restored = Assert.IsType<DocEditorForm>(Assert.Single(EditorWindows.All));
+        Assert.False(restored.Modal);
+        Assert.Empty(Recovery.Orphans());                     // sedang dibuka: tidak ditawarkan lagi
+        string work = Path.Combine(Recovery.Dir, "open", entry.Id);
+        Assert.True(Directory.Exists(work));
+
+        restored.GetType().GetField("_dirty", Any)!.SetValue(restored, false);
+        restored.Close();
+        Application.DoEvents();
+        Assert.False(EditorWindows.Any);
+        Assert.False(Directory.Exists(work));                 // salinan polos sementara ikut dibersihkan
+        main.Close();
+    });
+
+    [Fact]
+    public void PdfEditsAreRecoveredAsEditableObjectsAndSavedToTheOriginal() => Sta(() =>
+    {
+        string src = _t.TextPdf("kontrak.pdf", 2);
+        var ed = Shown(new PdfEditorForm(src));
+        Assert.True(ed.Ready);
+        var objs = Get<List<EditObj>[]>(ed, "_objs");
+        using var stamp = new System.Drawing.Bitmap(60, 20);
+        using (var g = System.Drawing.Graphics.FromImage(stamp)) g.Clear(System.Drawing.Color.SteelBlue);
+        objs[0].Add(new TextObj { Text = "Disetujui Budi", Bold = true, Ink = System.Drawing.Color.Red, SizePx = 30, Bounds = new System.Drawing.RectangleF(40, 60, 300, 50) });
+        objs[0].Add(new StrokeObj(new[] { new System.Drawing.PointF(0, 0), new System.Drawing.PointF(0.5f, 1), new System.Drawing.PointF(1, 0) }, System.Drawing.Color.Blue, 4f)
+            { Bounds = new System.Drawing.RectangleF(100, 300, 200, 100) });
+        objs[1].Add(new RectObj { Kind = 2, Line = System.Drawing.Color.Green, LineW = 5, Bounds = new System.Drawing.RectangleF(30, 30, 200, 80) });
+        objs[1].Add(new ImageObj(stamp) { Bounds = new System.Drawing.RectangleF(50, 150, 120, 40) });
+        Call(ed, "OnObjectsChanged");
+        Crash(ed);
+
+        var entry = Assert.Single(Recovery.Orphans());
+        Assert.Equal("pdf", entry.Kind);
+        Assert.Equal(src, entry.OriginalPath);
+        Assert.Equal("kontrak.pdf", entry.DisplayName);
+        Assert.True(Recovery.HasAttachment(entry.Id, PdfEditRecovery.SourceAttachment));
+        foreach (var f in Directory.GetFiles(Recovery.Dir))
+            Assert.DoesNotContain("Disetujui", Encoding.Latin1.GetString(File.ReadAllBytes(f)));   // salinan & sumber terenkripsi
+
+        var back = PdfEditorForm.Restore(entry, null);
+        Assert.NotNull(back);
+        Shown(back!);
+        Assert.True(Get<bool>(back!, "_dirty"));
+        Assert.Equal(src, Get<string>(back!, "_savePath"));         // Ctrl+S tetap menimpa PDF asli, bukan salinan sementara
+        var restored = Get<List<EditObj>[]>(back!, "_objs");
+        var text = Assert.IsType<TextObj>(restored[0][0]);           // masih objek: bisa digeser dan diubah
+        Assert.Equal("Disetujui Budi", text.Text);
+        Assert.True(text.Bold);
+        Assert.Equal(System.Drawing.Color.Red.ToArgb(), text.Ink.ToArgb());
+        Assert.Equal(new System.Drawing.RectangleF(40, 60, 300, 50), text.Bounds);
+        Assert.Equal(3, Assert.IsType<StrokeObj>(restored[0][1]).Normalized.Length);
+        Assert.Equal(2, Assert.IsType<RectObj>(restored[1][0]).Kind);
+        var img = Assert.IsType<ImageObj>(restored[1][1]);
+        Assert.Equal(new System.Drawing.Size(60, 20), img.Img.Size);
+        Assert.Equal(System.Drawing.Color.SteelBlue.ToArgb(), img.Img.GetPixel(5, 5).ToArgb());
+
+        // Ui.Busy (loop modal terluar di uji, tanpa Application.Run) melepas konteks UI saat selesai; di aplikasi selalu bersarang
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+        var save = (Task<bool>)Call(back!, "SaveAsync")!;
+        var until = DateTime.UtcNow.AddSeconds(60);
+        while (!save.IsCompleted && DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(10); }
+        Assert.True(save.GetAwaiter().GetResult());
+        Assert.False(Recovery.Exists(entry.Id));
+        Assert.False(Recovery.HasAttachment(entry.Id, PdfEditRecovery.SourceAttachment));
+        back!.Close(); back.Dispose();
+        Recovery.CleanupExtract(entry.Id);
+
+        string saved = TestStorage.PdfText(src);
+        Assert.Contains("Disetujui Budi", saved);
+        Assert.Contains("Halaman 2", saved);
     });
 
     [Fact]

@@ -99,25 +99,46 @@ namespace DepupOfficeDesktop.Core
             {
                 Microsoft.Win32.SystemEvents.UserPreferenceChanged += (s, e) =>
                 {
-                    if (Mode != MODE_SYSTEM) return;
-                    bool d = ResolveDark(MODE_SYSTEM);
-                    if (d == Dark) return;
-                    Dark = d;
-                    Changed?.Invoke();
+                    if (Mode == MODE_SYSTEM) ApplyMode();
                 };
             }
             catch { }
         }
 
-        public static void SetMode(int mode)
+        /// <summary>
+        /// Simpan mode tema lalu terapkan. false = ditunda karena masih ada jendela editor terbuka: tampilan editor dibangun
+        /// dengan palet saat dibuka, jadi berganti di tengah jalan membuatnya setengah terang setengah gelap. Tema baru
+        /// diterapkan begitu editor terakhir ditutup (<see cref="ApplyPendingMode"/>).
+        /// </summary>
+        public static bool SetMode(int mode)
         {
             int next = Math.Clamp(mode, 0, 2);
-            if (next == Mode) return;
-            AppStorage.Config.ThemeMode = next;
-            AppStorage.SaveConfig();
+            if (next != Mode)
+            {
+                AppStorage.Config.ThemeMode = next;
+                AppStorage.SaveConfig();
+            }
+            return ApplyMode();
+        }
+
+        private static volatile bool _modePending;
+
+        /// <summary>Terapkan mode tema tersimpan. false = ditunda sampai semua editor ditutup.</summary>
+        private static bool ApplyMode()
+        {
             bool d = ResolveDark(Mode);
+            if (d == Dark) { _modePending = false; return true; }
+            if (DepupOfficeDesktop.Forms.EditorWindows.Any) { _modePending = true; return false; }
+            _modePending = false;
             Dark = d;
             Changed?.Invoke();
+            return true;
+        }
+
+        /// <summary>Editor ditutup: terapkan tema yang tertunda bila tidak ada editor lain yang masih terbuka.</summary>
+        internal static void ApplyPendingMode()
+        {
+            if (_modePending) ApplyMode();
         }
 
         private static bool ResolveDark(int mode)

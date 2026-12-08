@@ -545,9 +545,8 @@ namespace DepupOfficeDesktop.Forms
         private void OpenSheetFile(string path)
         {
             AppStorage.AddRecent(path);
-            using var f = new SheetEditorForm(path);
-            f.ShowDialog(this);
-            RenderCurrentTab();
+            if (!EditorWindows.Activate(path)) ShowEditor(new SheetEditorForm(path));
+            RefreshAfterEditor();
         }
 
         private void InvoiceFlow()

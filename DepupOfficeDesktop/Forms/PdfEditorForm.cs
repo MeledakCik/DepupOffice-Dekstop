@@ -100,6 +100,8 @@ namespace DepupOfficeDesktop.Forms
     {
         public Color Ink => ink;
         public float Width => width;
+        /// <summary>Titik goresan relatif terhadap Bounds (0..1), untuk salinan otomatis.</summary>
+        public PointF[] Normalized => normalized;
 
         /// <summary>Titik goresan dalam piksel halaman, mengikuti Bounds setelah objek digeser atau diubah ukurannya.</summary>
         public PointF[] Points()
@@ -469,12 +471,29 @@ namespace DepupOfficeDesktop.Forms
     /// (Tutup/Hapus, Edit Teks Asli) yang menjadi gambar agar isi di bawahnya benar-benar terhapus; opsi OCR menambahkan
     /// lapisan teks tak terlihat di halaman itu. Sumber gambar atau PDF yang tidak bisa diurai: semua halaman menjadi gambar.
     /// </summary>
-    public sealed class PdfEditorForm : Form
+    public sealed class PdfEditorForm : Form, IEditorWindow
     {
         public string? SavedPath { get; private set; }
         public bool Ready => _pages.Count > 0;
 
         private readonly string _src;
+        /// <summary>
+        /// Berkas yang dibuka pengguna. Sama dengan <see cref="_src"/>, kecuali saat dipulihkan: sumbernya salinan sementara,
+        /// tetapi nama, folder saran Simpan sebagai, dan "menimpa berkas asli" tetap mengacu ke berkas ini.
+        /// </summary>
+        private readonly string _origin;
+        private AutoRecover? _recover;
+        private Recovery.Entry? _recovered;
+        private NoticeBar? _recoveredNotice;
+        /// <summary>Simpan lalu tutup sedang berjalan (dipilih di dialog "Simpan perubahan?").</summary>
+        private bool _closeAfterSave;
+
+        // ================================================================ jendela editor (EditorWindows)
+        private Action<string>? _documentSaved;
+        string? IEditorWindow.DocumentPath => _savePath ?? _origin;
+        event Action<string>? IEditorWindow.DocumentSaved { add => _documentSaved += value; remove => _documentSaved -= value; }
+        void IEditorWindow.FlushRecovery() => _recover?.Flush();
+        bool IEditorWindow.ClosingInProgress => _closeAfterSave;
         private readonly List<Bitmap> _pages = new();
         private readonly List<Bitmap> _ownedBitmaps = new();
         private List<EditObj>[] _objs = Array.Empty<List<EditObj>>();
@@ -520,10 +539,13 @@ namespace DepupOfficeDesktop.Forms
 
         private static int S(int px) => Theme.S(px);
 
-        public PdfEditorForm(string path, IWin32Window? owner = null, bool annotate = false)
+        public PdfEditorForm(string path, IWin32Window? owner = null, bool annotate = false) : this(path, owner, annotate, null, null) { }
+
+        private PdfEditorForm(string path, IWin32Window? owner, bool annotate, Recovery.Entry? recovered, PdfEditRecovery.State? restore)
         {
             _src = path;
-            Text = $"{Path.GetFileName(path)} — Editor PDF — {Theme.AppName}";
+            _origin = recovered?.OriginalPath is { Length: > 0 } original ? original : path;
+            Text = $"{Path.GetFileName(_origin)} — Editor PDF — {Theme.AppName}";
             Size = new Size(S(1240), S(860));
             MinimumSize = new Size(S(900), S(600));
             StartPosition = FormStartPosition.CenterParent;
@@ -540,9 +562,79 @@ namespace DepupOfficeDesktop.Forms
             _objs = new List<EditObj>[_pages.Count];
             for (int i = 0; i < _objs.Length; i++) _objs[i] = new List<EditObj>();
             _ocr = new OcrPage?[_pages.Count];
+            if (recovered != null && restore != null) ApplyRestore(recovered, restore);
 
             BuildUi();
+            // salinan otomatis butuh salinan sumber; PDF di atas 400 MB tidak dibaca ke memori, jadi tidak ikut dipulihkan
+            if (_pristine != null || !string.Equals(Path.GetExtension(_src), ".pdf", StringComparison.OrdinalIgnoreCase))
+                _recover = new AutoRecover(this, "pdf", () => _dirty, WriteRecovery, DescribeRecovery, recovered);
             Shown += (s, e) => { FitWidth(); GoTo(0); if (annotate) SetTool(EditTool.Pen); };
+        }
+
+        // ---------- salinan otomatis & pemulihan ----------
+        /// <summary>
+        /// Buka salinan otomatis Editor PDF (<see cref="Recovery"/>): sumber didekripsi ke folder kerja sementara, objek edit
+        /// dikembalikan apa adanya sehingga masih bisa disunting. null = salinan rusak atau sumbernya tidak bisa dibuka.
+        /// </summary>
+        internal static PdfEditorForm? Restore(Recovery.Entry entry, IWin32Window? owner)
+        {
+            var state = Recovery.ReadPayload(entry) is { } payload ? PdfEditRecovery.Read(payload) : null;
+            if (state == null) return null;
+            var source = Recovery.ReadAttachment(entry.Id, PdfEditRecovery.SourceAttachment);
+            if (source == null) { foreach (var b in state.Bitmaps) b.Dispose(); return null; }
+            string path;
+            try
+            {
+                path = Path.Combine(Recovery.WorkDir(entry.Id), Recovery.FileNameFor(entry.DisplayName, state.SourceExt.TrimStart('.')));
+                File.WriteAllBytes(path, source);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                foreach (var b in state.Bitmaps) b.Dispose();
+                return null;
+            }
+            var editor = new PdfEditorForm(path, owner, false, entry, state);
+            if (editor.Ready) return editor;
+            foreach (var b in state.Bitmaps) b.Dispose();
+            editor.Dispose();
+            return null;
+        }
+
+        private void ApplyRestore(Recovery.Entry entry, PdfEditRecovery.State state)
+        {
+            _recovered = entry;
+            // tujuan Simpan seperti sebelum aplikasi tertutup; foldernya sudah tidak ada: pilih lokasi saat menyimpan
+            _savePath = state.SavePath is { } target && Directory.Exists(Path.GetDirectoryName(target)) ? target : null;
+            for (int i = 0; i < Math.Min(_pages.Count, state.Objects.Count); i++)
+            {
+                var was = i < state.Pages.Count ? state.Pages[i] : _pages[i].Size;
+                float sx = _pages[i].Width / (float)Math.Max(1, was.Width), sy = _pages[i].Height / (float)Math.Max(1, was.Height);
+                bool same = Math.Abs(sx - 1f) < 0.001f && Math.Abs(sy - 1f) < 0.001f;
+                foreach (var o in state.Objects[i]) _objs[i].Add(same ? o : PdfEditRecovery.Scale(o, sx, sy));
+            }
+            _ownedBitmaps.AddRange(state.Bitmaps);
+            _dirty = true;
+        }
+
+        /// <summary>Tulis salinan otomatis: sumber sekali sebagai lampiran, lalu objek edit semua halaman.</summary>
+        private void WriteRecovery(string path)
+        {
+            string id = _recover?.Id ?? throw new InvalidOperationException("Salinan otomatis belum siap.");
+            if (!Recovery.HasAttachment(id, PdfEditRecovery.SourceAttachment))
+                Recovery.WriteAttachment(id, PdfEditRecovery.SourceAttachment, _pristine ?? File.ReadAllBytes(_src));
+            PdfEditRecovery.Write(path, new PdfEditRecovery.State
+            {
+                SavePath = _savePath,
+                SourceExt = Path.GetExtension(_src),
+                Pages = _pages.Select(p => p.Size).ToList(),
+                Objects = _objs.ToList()
+            });
+        }
+
+        private void DescribeRecovery(Recovery.Entry e)
+        {
+            e.OriginalPath = _origin;
+            e.DisplayName = Path.GetFileName(_origin);
         }
 
         // ---------- muat berkas ----------
@@ -604,7 +696,7 @@ namespace DepupOfficeDesktop.Forms
             };
             _docName = new Label
             {
-                Text = Path.GetFileName(_src), Font = Theme.FontHead(11.5f), ForeColor = Theme.TEXT, AutoEllipsis = true, UseMnemonic = false,
+                Text = Path.GetFileName(_origin), Font = Theme.FontHead(11.5f), ForeColor = Theme.TEXT, AutoEllipsis = true, UseMnemonic = false,
                 Location = new Point(S(46), S(1)), Height = S(24)
             };
             _docState = new Label
@@ -614,7 +706,7 @@ namespace DepupOfficeDesktop.Forms
             };
             title.Controls.AddRange(new Control[] { chip, _docName, _docState });
             title.Resize += (s, e) => _docName.Width = _docState.Width = Math.Max(S(20), title.ClientSize.Width - S(46));
-            _tips.SetToolTip(_docName, _src);
+            _tips.SetToolTip(_docName, _origin);
             _bar.Title = title;
 
             _btnUndo = Tool("undo", "Urungkan (Ctrl+Z)", Undo);
@@ -762,6 +854,12 @@ namespace DepupOfficeDesktop.Forms
             Controls.Add(thumbEdge);
             Controls.Add(_thumbs);
             Controls.Add(_status);
+            if (_recovered != null)
+            {
+                _recoveredNotice = AutoRecover.RecoveredNotice(_recovered, _savePath,
+                    "Periksa isinya, lalu pilih Simpan untuk menyimpan hasil edit sebagai PDF baru.");
+                Controls.Add(_recoveredNotice);
+            }
             Controls.Add(_toolRow);
             Controls.Add(_bar);
 
@@ -835,7 +933,7 @@ namespace DepupOfficeDesktop.Forms
             if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Simpan", Ico("save"), async (s, e) => await SaveAsync()) { ShortcutKeyDisplayString = "Ctrl+S" });
             menu.Items.Add(new ToolStripMenuItem("Simpan sebagai…", null, async (s, e) => await SaveAsAsync()) { ShortcutKeyDisplayString = "Ctrl+Shift+S" });
-            string? shown = _savePath ?? (File.Exists(_src) ? _src : null);
+            string? shown = _savePath ?? (File.Exists(_origin) ? _origin : null);
             if (shown != null)
             {
                 menu.Items.Add(new ToolStripSeparator());
@@ -850,7 +948,7 @@ namespace DepupOfficeDesktop.Forms
         {
             if (_docState == null) return;
             string target = _savePath != null ? Path.GetFileName(_savePath) : "";
-            _docName.Text = _savePath != null ? Path.GetFileName(_savePath) : Path.GetFileName(_src);
+            _docName.Text = _savePath != null ? Path.GetFileName(_savePath) : Path.GetFileName(_origin);
             _docState.Text = _dirty
                 ? (_savePath != null ? "Perubahan belum disimpan" : "Perubahan belum disimpan · pilih lokasi saat menyimpan")
                 : _savedAt is { } at ? $"Tersimpan pukul {at:HH.mm}" : "Belum ada perubahan";
@@ -1324,6 +1422,7 @@ namespace DepupOfficeDesktop.Forms
         private void AfterHistoryStep(int p)
         {
             _dirty = true;
+            _recover?.Changed();
             if (p != _cur) GoTo(p);
             _canvas.Objects = _objs[_cur];
             _canvas.Selected = null;
@@ -1343,6 +1442,7 @@ namespace DepupOfficeDesktop.Forms
         private void OnObjectsChanged()
         {
             _dirty = true;
+            _recover?.Changed();
             RefreshThumb(_cur);
             UpdateUndoButtons();
             UpdateStatus();
@@ -1450,10 +1550,10 @@ namespace DepupOfficeDesktop.Forms
             _canvas.EndEdit(true);
             bool isPdf = string.Equals(Path.GetExtension(_src), ".pdf", StringComparison.OrdinalIgnoreCase);
             string folder = _savePath != null ? Path.GetDirectoryName(_savePath) ?? AppStorage.OutDir
-                : isPdf ? Path.GetDirectoryName(_src) ?? AppStorage.OutDir : AppStorage.OutDir;
+                : isPdf ? Path.GetDirectoryName(_origin) ?? AppStorage.OutDir : AppStorage.OutDir;
             if (!Directory.Exists(folder)) folder = AppStorage.OutDir;
             string name = _savePath != null ? Path.GetFileName(_savePath)
-                : Path.GetFileNameWithoutExtension(_src) + (isPdf ? " (edit)" : "") + ".pdf";
+                : Path.GetFileNameWithoutExtension(_origin) + (isPdf ? " (edit)" : "") + ".pdf";
             using var sfd = new SaveFileDialog
             {
                 Title = "Simpan PDF sebagai", Filter = Ui.FilterPdf, DefaultExt = "pdf", AddExtension = true, OverwritePrompt = true,
@@ -1473,7 +1573,7 @@ namespace DepupOfficeDesktop.Forms
         {
             if (_exporting || _pages.Count == 0) return false;
             _canvas.EndEdit(true);
-            bool inPlace = string.Equals(Path.GetFullPath(outPath), Path.GetFullPath(_src), StringComparison.OrdinalIgnoreCase);
+            bool inPlace = string.Equals(Path.GetFullPath(outPath), Path.GetFullPath(_origin), StringComparison.OrdinalIgnoreCase);
             var pdf = OpenForLossless();
             if (pdf == null && inPlace)
             {
@@ -1529,8 +1629,11 @@ namespace DepupOfficeDesktop.Forms
             SavedPath = outPath;
             _dirty = false;
             _savedAt = DateTime.Now;
+            _recover?.Saved();
+            if (_recoveredNotice != null) _recoveredNotice.Visible = false;
             AppStorage.AddRecent(outPath);
             AppStorage.SetLastJob("Edit PDF", outPath);
+            _documentSaved?.Invoke(outPath);
             UpdateStatus();
 
             var notes = new List<string>();
@@ -1765,18 +1868,24 @@ namespace DepupOfficeDesktop.Forms
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             if (_exporting) { e.Cancel = true; return; }
+            _recover?.Closing(e);
             if (_dirty && Ui.ShouldAskToSave(e))
             {
-                var choice = Ui.AskSaveChanges(this, Path.GetFileName(_savePath ?? _src),
+                var choice = Ui.AskSaveChanges(this, Path.GetFileName(_savePath ?? _origin),
                     _savePath != null ? $"Perubahan disimpan ke {Path.GetFileName(_savePath)}." : "Anda akan memilih lokasi untuk PDF hasil edit.", "Simpan");
                 if (choice == SaveChoice.Cancel) { e.Cancel = true; return; }
                 if (choice == SaveChoice.Save)
                 {
                     // penyimpanan berjalan asinkron: batalkan penutupan ini, lalu tutup sendiri setelah PDF benar-benar tersimpan
                     e.Cancel = true;
+                    _closeAfterSave = true;
                     BeginInvoke(new Action(async () =>
                     {
-                        if (await SaveAsync() && !IsDisposed) Close();
+                        try
+                        {
+                            if (await SaveAsync() && !IsDisposed) Close();
+                        }
+                        finally { _closeAfterSave = false; }
                     }));
                     return;
                 }
@@ -1787,6 +1896,8 @@ namespace DepupOfficeDesktop.Forms
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             base.OnFormClosed(e);
+            _recover?.Closed();
+            _recover?.Dispose();
             foreach (var b in _pages) b.Dispose();
             foreach (var b in _ownedBitmaps) b.Dispose();
             _pages.Clear();

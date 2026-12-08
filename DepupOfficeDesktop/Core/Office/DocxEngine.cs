@@ -64,7 +64,9 @@ namespace DepupOfficeDesktop.Core.Office
         public EPara(int origin, string text, CharFmt[] fmts, ParaFmt pf, int? tpl = null)
         { Origin = origin; Text = text; Fmts = fmts; Pf = pf; Tpl = tpl ?? origin; }
 
-        public override EPara DeepCopy() => new(Origin, Text, (CharFmt[])Fmts.Clone(), Pf, Tpl)
+        // Fmts tidak pernah diubah di tempat (selalu diganti larik baru), jadi salinan untuk riwayat urungkan boleh berbagi
+        // larik yang sama: dokumen ribuan paragraf x 60 langkah urungkan tidak perlu menyalin jutaan format karakter.
+        public override EPara DeepCopy() => new(Origin, Text, Fmts, Pf, Tpl)
         { Images = new List<ImgRef>(Images), HasObject = HasObject, PageBreak = PageBreak, Locked = Locked };
 
         public static EPara Blank(int tpl, ParaFmt pf, CharFmt? fmt = null, string text = "")

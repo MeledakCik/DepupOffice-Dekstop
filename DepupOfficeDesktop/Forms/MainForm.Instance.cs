@@ -11,26 +11,39 @@ public partial class MainForm
     internal void OpenFromOtherInstance(string path)
     {
         if (IsDisposed) return;
-        // editor atau dialog sedang terbuka di atas jendela utama: majukan itu, buka berkasnya setelah ditutup
-        var modal = Application.OpenForms.Cast<Form>().LastOrDefault(f => f.Modal && f.Visible && !f.IsDisposed);
-        var front = modal ?? this;
+        // dialog sedang terbuka (semua jendela aplikasi menunggunya): majukan dialog itu, buka berkasnya setelah ditutup
+        var modal = TopModal();
+        // berkas ini sedang disunting di jendela editor: majukan editornya
+        var editor = modal == null ? EditorWindows.Find(path) : null;
+        var front = modal ?? editor ?? this;
         if (front.WindowState == FormWindowState.Minimized) front.WindowState = FormWindowState.Normal;
         front.Activate();
-        if (string.IsNullOrWhiteSpace(path)) return;
+        if (string.IsNullOrWhiteSpace(path) || editor != null) return;
         if (modal != null)
         {
             _pendingOpen = path;
+            OpenAfter(modal);
             Theme.Toast(modal, $"{Path.GetFileName(path)} dibuka setelah jendela ini ditutup");
             return;
         }
         OpenDocument(path);
     }
 
+    private static Form? TopModal() => Application.OpenForms.Cast<Form>().LastOrDefault(f => f.Modal && f.Visible && !f.IsDisposed);
+
+    /// <summary>Dialog itu bisa milik jendela editor; setelah ditutup, jendela utama belum tentu aktif lagi.</summary>
+    private void OpenAfter(Form modal) =>
+        modal.FormClosed += (_, _) => { if (!IsDisposed && IsHandleCreated) BeginInvoke(new Action(OpenPendingFromOtherInstance)); };
+
     private void OpenPendingFromOtherInstance()
     {
         if (_pendingOpen is not { } path || IsDisposed) return;
-        if (Application.OpenForms.Cast<Form>().Any(f => f.Modal && f.Visible)) return;
+        if (TopModal() is { } modal)
+        {
+            OpenAfter(modal);
+            return;
+        }
         _pendingOpen = null;
-        OpenDocument(path);
+        OpenFromOtherInstance(path);
     }
 }

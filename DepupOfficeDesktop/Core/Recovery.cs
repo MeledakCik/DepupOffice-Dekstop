@@ -14,7 +14,7 @@ namespace DepupOfficeDesktop.Core
     /// Editor menulis salinan dokumen yang belum disimpan ke %LOCALAPPDATA%\DepupOfficeDesktop\Recovery, terenkripsi
     /// DPAPI sehingga hanya akun Windows ini yang bisa membukanya. Berkas asli tidak pernah disentuh. Salinan dihapus
     /// saat dokumen disimpan atau ditutup dengan benar; salinan yang masih ada saat aplikasi dibuka ditawarkan untuk
-    /// dipulihkan.
+    /// dipulihkan. Satu salinan = berkas id.rec, ditambah lampiran id.nama.att bila editornya memakai lampiran.
     /// </summary>
     public static class Recovery
     {
@@ -22,7 +22,7 @@ namespace DepupOfficeDesktop.Core
         public sealed class Entry
         {
             public string Id { get; set; } = "";
-            /// <summary>docx, xlsx, atau pptx.</summary>
+            /// <summary>docx, xlsx, pptx, atau pdf (Editor PDF).</summary>
             public string Kind { get; set; } = "";
             /// <summary>Berkas yang sedang disunting; null = dokumen baru yang belum pernah disimpan.</summary>
             public string? OriginalPath { get; set; }
@@ -43,7 +43,14 @@ namespace DepupOfficeDesktop.Core
         }
 
         private static readonly byte[] Magic = "DPRC1"u8.ToArray();
+        private static readonly byte[] AttachmentMagic = "DPRA1"u8.ToArray();
         private static readonly byte[] Entropy = "DepupOfficeDesktop/Pemulihan/v1"u8.ToArray();
+
+        /// <summary>Jenis dokumen yang editornya menulis salinan otomatis.</summary>
+        public static bool KnownKind(string kind) => kind is "docx" or "xlsx" or "pptx" or "pdf";
+
+        /// <summary>Salinan yang sedang dibuka untuk dipulihkan di proses ini (editornya masih terbuka): tidak ditawarkan lagi.</summary>
+        private static readonly HashSet<string> Claimed = new();
 
         /// <summary>Identitas proses ini (pid + waktu mulai): salinan milik proses yang masih berjalan bukan yatim.</summary>
         internal static (int Pid, long Start) Self = CurrentProcess();
@@ -51,6 +58,7 @@ namespace DepupOfficeDesktop.Core
         public static string Dir => Path.Combine(AppStorage.AppDataDir, "Recovery");
         private static string OpenRoot => Path.Combine(Dir, "open");
         private static string PathOf(string id) => Path.Combine(Dir, id + ".rec");
+        private static string AttachmentPath(string id, string name) => Path.Combine(Dir, $"{id}.{name}.att");
 
         public static string NewId() => Guid.NewGuid().ToString("N");
 
@@ -102,10 +110,63 @@ namespace DepupOfficeDesktop.Core
             }
         }
 
-        /// <summary>Hapus salinan (dokumen sudah disimpan, atau pengguna memilih tidak menyimpan).</summary>
-        public static void Discard(string id) => TryDelete(PathOf(id));
+        /// <summary>
+        /// Lampiran terenkripsi milik salinan <paramref name="id"/> untuk isi yang tidak berubah selama dokumen disunting
+        /// (mis. PDF sumber Editor PDF): cukup ditulis sekali, bukan pada setiap salinan berkala. Dihapus bersama salinannya.
+        /// </summary>
+        public static void WriteAttachment(string id, string name, byte[] data)
+        {
+            Directory.CreateDirectory(Dir);
+            string target = AttachmentPath(id, name), tmp = target + ".tmp";
+            try
+            {
+                byte[] body = ProtectedData.Protect(data, Entropy, DataProtectionScope.CurrentUser);
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(AttachmentMagic);
+                    fs.Write(body);
+                }
+                File.Move(tmp, target, true);
+            }
+            finally { TryDelete(tmp); }
+        }
+
+        public static bool HasAttachment(string id, string name) => File.Exists(AttachmentPath(id, name));
+
+        /// <summary>Isi lampiran <paramref name="name"/>; null = tidak ada atau rusak.</summary>
+        public static byte[]? ReadAttachment(string id, string name)
+        {
+            try
+            {
+                byte[] data = File.ReadAllBytes(AttachmentPath(id, name));
+                if (data.Length <= AttachmentMagic.Length || !data.AsSpan(0, AttachmentMagic.Length).SequenceEqual(AttachmentMagic)) return null;
+                return ProtectedData.Unprotect(data[AttachmentMagic.Length..], Entropy, DataProtectionScope.CurrentUser);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>Hapus salinan beserta lampirannya (dokumen sudah disimpan, atau pengguna memilih tidak menyimpan).</summary>
+        public static void Discard(string id)
+        {
+            TryDelete(PathOf(id));
+            if (!Directory.Exists(Dir)) return;
+            foreach (var f in SafeFiles(id + ".*.att")) TryDelete(f);
+        }
 
         public static bool Exists(string id) => File.Exists(PathOf(id));
+
+        /// <summary>
+        /// Salinan <paramref name="id"/> sedang dibuka di editor proses ini: jangan ditawarkan lagi oleh <see cref="Orphans"/>
+        /// selama editornya terbuka. Selesai: <see cref="Release"/>.
+        /// </summary>
+        public static void Claim(string id) { lock (Claimed) Claimed.Add(id); }
+
+        public static void Release(string id) { lock (Claimed) Claimed.Remove(id); }
+
+        private static bool IsClaimed(string id) { lock (Claimed) return Claimed.Contains(id); }
 
         /// <summary>
         /// Salinan milik proses Depup yang sudah tidak berjalan, terbaru dulu. Berkas rusak atau milik akun Windows lain
@@ -120,6 +181,7 @@ namespace DepupOfficeDesktop.Core
                 var e = ReadHeader(f);
                 if (e == null) { TryDelete(f); continue; }
                 if (e.Pid == Self.Pid && e.ProcessStartUtcTicks == Self.Start) continue;
+                if (IsClaimed(e.Id)) continue;
                 if (IsAlive(e.Pid, e.ProcessStartUtcTicks)) continue;
                 list.Add(e);
             }
@@ -140,7 +202,7 @@ namespace DepupOfficeDesktop.Core
                 var head = new byte[n];
                 fs.ReadExactly(head);
                 var e = JsonSerializer.Deserialize<Entry>(ProtectedData.Unprotect(head, Entropy, DataProtectionScope.CurrentUser));
-                if (e == null || e.Kind is not ("docx" or "xlsx" or "pptx") || e.Id.Length == 0) return null;
+                if (e == null || !KnownKind(e.Kind) || e.Id.Length == 0) return null;
                 e.FilePath = file;
                 return e;
             }
@@ -170,24 +232,41 @@ namespace DepupOfficeDesktop.Core
         /// </summary>
         public static string? Extract(Entry e)
         {
+            if (ReadPayload(e) is not { } payload) return null;
+            try
+            {
+                string path = Path.Combine(WorkDir(e.Id), SafeName(e.DisplayName, e.Kind));
+                File.WriteAllBytes(path, payload);
+                return path;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>Isi salinan yang sudah didekripsi; null = salinan rusak.</summary>
+        public static byte[]? ReadPayload(Entry e)
+        {
             try
             {
                 byte[] data = File.ReadAllBytes(e.FilePath);
                 int n = BitConverter.ToInt32(data, Magic.Length);
                 int start = Magic.Length + 4 + n;
                 if (n <= 0 || start >= data.Length) return null;
-                byte[] payload = ProtectedData.Unprotect(data[start..], Entropy, DataProtectionScope.CurrentUser);
-                string dir = Path.Combine(OpenRoot, e.Id);
-                Directory.CreateDirectory(dir);
-                string path = Path.Combine(dir, SafeName(e.DisplayName, e.Kind));
-                File.WriteAllBytes(path, payload);
-                return path;
+                return ProtectedData.Unprotect(data[start..], Entropy, DataProtectionScope.CurrentUser);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or ArgumentException)
             {
                 return null;
             }
         }
+
+        /// <summary>Folder kerja sementara untuk membuka salinan <paramref name="id"/>; dihapus oleh <see cref="CleanupExtract"/>.</summary>
+        public static string WorkDir(string id) => Directory.CreateDirectory(Path.Combine(OpenRoot, id)).FullName;
+
+        /// <summary>Nama berkas aman untuk folder kerja: nama dokumen asli dengan ekstensi <paramref name="ext"/> (tanpa titik).</summary>
+        public static string FileNameFor(string displayName, string ext) => SafeName(displayName, ext);
 
         /// <summary>Hapus folder kerja hasil <see cref="Extract"/>.</summary>
         public static void CleanupExtract(string id)
@@ -205,9 +284,19 @@ namespace DepupOfficeDesktop.Core
             if (!Directory.Exists(Dir)) return;
             try { if (Directory.Exists(OpenRoot)) Directory.Delete(OpenRoot, true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            foreach (var f in SafeFiles("*.writing.*").Concat(SafeFiles("*.rec.tmp")))
+            foreach (var f in SafeFiles("*.writing.*").Concat(SafeFiles("*.rec.tmp")).Concat(SafeFiles("*.att.tmp")))
             {
                 try { if (DateTime.UtcNow - File.GetLastWriteTimeUtc(f) > TimeSpan.FromMinutes(5)) File.Delete(f); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            // lampiran tanpa salinannya (mis. salinan gagal ditulis): tidak akan pernah dipakai
+            foreach (var f in SafeFiles("*.att"))
+            {
+                string id = Path.GetFileName(f).Split('.')[0];
+                try
+                {
+                    if (!File.Exists(PathOf(id)) && DateTime.UtcNow - File.GetLastWriteTimeUtc(f) > TimeSpan.FromMinutes(5)) File.Delete(f);
+                }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
         }
@@ -216,7 +305,7 @@ namespace DepupOfficeDesktop.Core
         public static int DiscardOrphans()
         {
             var all = Orphans();
-            foreach (var e in all) TryDelete(e.FilePath);
+            foreach (var e in all) Discard(e.Id);
             return all.Count;
         }
 

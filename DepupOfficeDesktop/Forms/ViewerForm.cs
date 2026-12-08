@@ -445,13 +445,38 @@ namespace DepupOfficeDesktop.Forms
 
         private void EditOffice(bool word)
         {
-            var before = File.Exists(_filePath) ? File.GetLastWriteTimeUtc(_filePath) : default;
-            if (word) { using var ed = new DocEditorForm(_filePath); ed.ShowDialog(DlgOwner); }
-            else { using var ed = new SheetEditorForm(_filePath); ed.ShowDialog(DlgOwner); }
-            if (IsDisposed || !File.Exists(_filePath) || File.GetLastWriteTimeUtc(_filePath) == before) return;
-            // berkas disimpan di editor → tampilkan versi terbaru
-            if (WebStageActive) BeginInvoke(new Action(ReloadOfficeStage));
-            else RenderStage();
+            if (EditorWindows.Activate(_filePath)) return;
+            OpenEditor(word ? new DocEditorForm(_filePath) : new SheetEditorForm(_filePath), () =>
+            {
+                // berkas disimpan di editor → tampilkan versi terbaru
+                if (WebStageActive) BeginInvoke(new Action(ReloadOfficeStage));
+                else RenderStage();
+            });
+        }
+
+        /// <summary>
+        /// Buka editor di jendela sendiri (Reader tetap bisa dipakai). Setiap kali berkas ini tersimpan ulang dari editor,
+        /// <paramref name="reload"/> memuat versi terbarunya.
+        /// </summary>
+        private void OpenEditor(Form editor, Action reload)
+        {
+            var stamp = WriteStamp();
+            void Changed()
+            {
+                if (IsDisposed || Disposing) return;
+                var now = WriteStamp();
+                if (now == stamp) return;
+                stamp = now;
+                reload();
+            }
+            if (DlgOwner is MainForm main) main.ShowEditor(editor, Changed);
+            else EditorWindows.Show(editor, DlgOwner, Changed);
+        }
+
+        private DateTime WriteStamp()
+        {
+            try { return File.Exists(_filePath) ? File.GetLastWriteTimeUtc(_filePath) : default; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return default; }
         }
 
         private Action? ExportPdfAction()
@@ -1079,31 +1104,29 @@ namespace DepupOfficeDesktop.Forms
         /// <summary>Sunting .pptx di Editor Presentasi; bila berkas ini disimpan ulang, Reader memuat versi terbaru.</summary>
         private void EditThisPresentation()
         {
-            var before = File.Exists(_filePath) ? File.GetLastWriteTimeUtc(_filePath) : default;
-            string? saved;
-            using (var editor = new SlideEditorForm(_filePath))
+            if (EditorWindows.Activate(_filePath)) return;
+            var editor = new SlideEditorForm(_filePath);
+            editor.FormClosed += (_, _) =>
             {
-                editor.ShowDialog(DlgOwner);
-                saved = editor.SavedPath;
-            }
-            if (IsDisposed) return;
-            if (File.Exists(_filePath) && File.GetLastWriteTimeUtc(_filePath) != before)
-                ReloadPages();
-            else if (saved != null && !string.Equals(saved, _filePath, StringComparison.OrdinalIgnoreCase))
-                Theme.Toast(DlgOwner, $"Tersimpan sebagai salinan: {Path.GetFileName(saved)}");
+                // disimpan ke berkas lain: Reader tetap menampilkan berkas ini, jadi beri tahu di mana salinannya
+                if (IsDisposed || Disposing || editor.SavedPath is not { } saved) return;
+                if (!string.Equals(saved, _filePath, StringComparison.OrdinalIgnoreCase))
+                    Theme.Toast(DlgOwner, $"Tersimpan sebagai salinan: {Path.GetFileName(saved)}");
+            };
+            OpenEditor(editor, ReloadPages);
         }
 
         private void EditThisPdf()
         {
-            var before = File.Exists(_filePath) ? File.GetLastWriteTimeUtc(_filePath) : default;
-            using (var editor = new PdfEditorForm(_filePath, DlgOwner))
+            if (EditorWindows.Activate(_filePath)) return;
+            var editor = new PdfEditorForm(_filePath, DlgOwner);
+            if (!editor.Ready)
             {
-                if (!editor.Ready) return;
-                editor.ShowDialog(DlgOwner);
+                editor.Dispose();
+                return;
             }
-            // Editor sudah memberi tahu lokasi simpan. Bila berkas ini sendiri yang ditimpa, tampilkan versi terbarunya.
-            if (!IsDisposed && File.Exists(_filePath) && File.GetLastWriteTimeUtc(_filePath) != before)
-                ReloadPages();
+            // Editor memberi tahu lokasi simpan sendiri. Bila berkas ini yang ditimpa, Reader memuat versi terbarunya.
+            OpenEditor(editor, ReloadPages);
         }
 
         /// <summary>Muat ulang PDF/slide setelah berkasnya disimpan ulang oleh editor.</summary>

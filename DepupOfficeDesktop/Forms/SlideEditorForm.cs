@@ -16,7 +16,7 @@ namespace DepupOfficeDesktop.Forms
     /// Pintasan: Ctrl+M slide baru, Ctrl+D duplikat, Ctrl+C/X/V, Ctrl+Z/Y, Delete, panah = geser (Shift = 10),
     /// F5 putar dari awal, Shift+F5 dari slide ini, Ctrl+S simpan.
     /// </summary>
-    public sealed class SlideEditorForm : Form
+    public sealed class SlideEditorForm : Form, IEditorWindow
     {
         private static int S(int v) => Theme.S(v);
 
@@ -115,6 +115,12 @@ namespace DepupOfficeDesktop.Forms
         private AutoRecover? _recover;
         private Recovery.Entry? _recovered;
         private NoticeBar? _recoveredNotice;
+
+        // ================================================================ jendela editor (EditorWindows)
+        private Action<string>? _documentSaved;
+        string? IEditorWindow.DocumentPath => _path;
+        event Action<string>? IEditorWindow.DocumentSaved { add => _documentSaved += value; remove => _documentSaved -= value; }
+        void IEditorWindow.FlushRecovery() => _recover?.Flush();
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.ApplyWindowChrome(this); }
 
@@ -1380,6 +1386,7 @@ namespace DepupOfficeDesktop.Forms
             UpdateTitle();
             AppStorage.AddRecent(path);
             AppStorage.SetLastJob("Presentasi disimpan", path);
+            _documentSaved?.Invoke(path);
             Theme.Toast(this, $"Tersimpan: {_name}");
             return true;
         }

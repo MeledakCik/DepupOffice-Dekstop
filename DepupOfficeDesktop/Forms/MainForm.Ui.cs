@@ -200,7 +200,7 @@ namespace DepupOfficeDesktop.Forms
 
             var themeBtn = new CircleButton { Size = new Size(S(34), S(34)), Cursor = Cursors.Hand, Glyph = Theme.Dark ? CircleGlyph.Sun : CircleGlyph.Moon };
             themeBtn.AccessibleName = Theme.Dark ? "Ganti ke tema terang" : "Ganti ke tema gelap";
-            themeBtn.Pressed += (s, e) => Theme.SetMode(Theme.Dark ? Theme.MODE_LIGHT : Theme.MODE_DARK);
+            themeBtn.Pressed += (s, e) => SwitchTheme(Theme.Dark ? Theme.MODE_LIGHT : Theme.MODE_DARK);
             _navTips.SetToolTip(themeBtn, themeBtn.AccessibleName);
             topBar.Controls.AddRange(new Control[] { _searchBox, themeBtn });
             _layoutTopBar = () =>
@@ -301,6 +301,8 @@ namespace DepupOfficeDesktop.Forms
         private void ChangeZoom(float z)
         {
             if (Math.Abs(z - Theme.Zoom) < 0.001f) { Theme.Toast(this, $"Zoom tampilan {Theme.ZoomPercent}%"); return; }
+            // editor dibangun dengan skala saat dibuka; skala yang berubah di tengah jalan membuat ukuran di dalamnya kacau
+            if (EditorWindows.Any) { Theme.Toast(this, "Tutup semua jendela editor dulu untuk mengubah zoom tampilan."); return; }
             Theme.SetZoom(z);
             Theme.SetDpi(DeviceDpi);
             _reflowOnly = true;
@@ -308,9 +310,17 @@ namespace DepupOfficeDesktop.Forms
             Theme.Toast(this, $"Zoom tampilan {Theme.ZoomPercent}%  ·  Ctrl + / Ctrl − / Ctrl 0");
         }
 
+        /// <summary>Ganti mode tema. Selama ada editor terbuka, tema baru menunggu editor terakhir ditutup (lihat Theme.SetMode).</summary>
+        private void SwitchTheme(int mode)
+        {
+            if (!Theme.SetMode(mode)) Theme.Toast(this, "Tema baru dipakai setelah semua jendela editor ditutup.");
+        }
+
         /// <summary>Bangun ulang rangka & halaman (DPI monitor berubah atau tema berganti).</summary>
         private void RebuildShellForDpi()
         {
+            // fokus dikembalikan hanya bila memang ada di sini, agar editor yang sedang dipakai tidak kehilangan fokus
+            bool hadFocus = ContainsFocus;
             int scroll = _contentHost.ScrollOffset;
             bool searchFocused = _searchBox.Input.Focused;
             int searchCaret = _searchBox.Input.SelectionStart;
@@ -333,7 +343,8 @@ namespace DepupOfficeDesktop.Forms
                 ResumeLayout(true);
                 RenderCurrentTab(scroll);
                 _contentHost.Visible = viewerHost == null;
-                if (viewerHost != null) _activeViewer?.Focus();
+                if (!hadFocus) { }
+                else if (viewerHost != null) _activeViewer?.Focus();
                 else if (searchFocused)
                 {
                     _searchBox.Input.Focus();
@@ -632,12 +643,7 @@ namespace DepupOfficeDesktop.Forms
         }
 
         // ================= BERANDA (urutan & komponen sama dengan Android MainActivity.buildHome) =================
-        private void OpenSlides(string template)
-        {
-            using var f = new SlideEditorForm(template: template);
-            f.ShowDialog(this);
-            RenderCurrentTab(preserveScroll: true);
-        }
+        private void OpenSlides(string template) => ShowEditor(new SlideEditorForm(template: template));
 
         private void BuildHomeTab(FlowLayoutPanel p)
         {
@@ -721,19 +727,9 @@ namespace DepupOfficeDesktop.Forms
             return card;
         }
 
-        private void NewWord(string template = DocEditorForm.TEMPLATE_BLANK)
-        {
-            using var f = new DocEditorForm(templateKey: template);
-            f.ShowDialog(this);
-            RenderCurrentTab(preserveScroll: true);
-        }
+        private void NewWord(string template = DocEditorForm.TEMPLATE_BLANK) => ShowEditor(new DocEditorForm(templateKey: template));
 
-        private void NewSheet(string template = SheetEditorForm.TEMPLATE_BLANK)
-        {
-            using var f = new SheetEditorForm(templateKey: template);
-            f.ShowDialog(this);
-            RenderCurrentTab(preserveScroll: true);
-        }
+        private void NewSheet(string template = SheetEditorForm.TEMPLATE_BLANK) => ShowEditor(new SheetEditorForm(templateKey: template));
 
         private void OpenVault()
         {
@@ -1573,7 +1569,7 @@ namespace DepupOfficeDesktop.Forms
                 tc.Controls.Add(L("Mode gelap lebih nyaman di malam hari. \"Ikuti Windows\" mengikuti Pengaturan › Personalisasi › Warna.", Theme.FontBody(9.5f), Theme.MUTED, S(20), S(42), cw - S(40), S(40)));
                 var seg = new Segmented { Items = new[] { "Ikuti Windows", "Terang", "Gelap" }, Location = new Point(S(20), S(88)), Width = cw - S(40) };
                 seg.SelectedIndex = Theme.Mode;
-                seg.SelectedChanged += i => Theme.SetMode(i);
+                seg.SelectedChanged += i => SwitchTheme(i);
                 tc.Controls.Add(seg);
 
                 int gy = seg.Bottom + S(22);

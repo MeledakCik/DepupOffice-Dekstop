@@ -65,6 +65,7 @@ public partial class MainForm
         {
             "xlsx" => ("sheet", Theme.TEAL, Theme.TEAL_BG),
             "pptx" => ("slides", Theme.AMBER, Theme.AMBER_BG),
+            "pdf" => ("pdf", Theme.RED, Theme.RED_BG),
             _ => ("doc", Theme.SKY, Theme.SKY_BG),
         };
         var row = new Panel { Width = width, Height = S(64), BackColor = Theme.SURFACE2 };
@@ -109,31 +110,44 @@ public partial class MainForm
 
     private void RestoreRecovered(Recovery.Entry e)
     {
-        string? path = Recovery.Extract(e);
-        if (path == null)
+        Form? editor = null;
+        try
         {
+            if (e.Kind == "pdf") editor = PdfEditorForm.Restore(e, this);
+            else if (Recovery.Extract(e) is { } path)
+                editor = e.Kind switch
+                {
+                    "xlsx" => new SheetEditorForm(path, recovered: e),
+                    "pptx" => new SlideEditorForm(path, recovered: e),
+                    _ => new DocEditorForm(path, recovered: e),
+                };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            editor?.Dispose();
+            editor = null;
+        }
+        if (editor == null)
+        {
+            Recovery.CleanupExtract(e.Id);
             Msg.Show(this, $"Salinan “{e.DisplayName}” rusak dan tidak bisa dipulihkan, jadi dihapus.", "Pulihkan dokumen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             Recovery.Discard(e.Id);
             return;
         }
-        try
+        // selama editornya terbuka, salinan ini bukan lagi "dokumen yang belum dipulihkan"
+        Recovery.Claim(e.Id);
+        editor.Disposed += (_, _) =>
         {
-            using Form editor = e.Kind switch
-            {
-                "xlsx" => new SheetEditorForm(path, recovered: e),
-                "pptx" => new SlideEditorForm(path, recovered: e),
-                _ => new DocEditorForm(path, recovered: e),
-            };
-            editor.ShowDialog(this);
-        }
-        finally { Recovery.CleanupExtract(e.Id); }
-        RenderCurrentTab(preserveScroll: true);
+            Recovery.Release(e.Id);
+            Recovery.CleanupExtract(e.Id);
+        };
+        ShowEditor(editor);
     }
 
     private void ShowRecoverySettings()
     {
         var config = AppStorage.Config;
-        using var dialog = new Dlg("Pemulihan otomatis", "Untuk editor Word, Spreadsheet, dan Presentasi.", 480);
+        using var dialog = new Dlg("Pemulihan otomatis", "Untuk editor Word, Spreadsheet, Presentasi, dan PDF.", 480);
         var on = dialog.Check("Aktifkan pemulihan otomatis", config.AutoRecover);
         dialog.Label("Salinan ditulis kira-kira tiap 30 detik ke folder aplikasi di komputer ini, terenkripsi dengan akun Windows Anda, " +
                      "dan dihapus setelah dokumen disimpan atau ditutup. Berkas asli tidak pernah diubah. Bila Depup Office tertutup " +

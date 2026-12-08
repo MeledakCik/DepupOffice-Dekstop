@@ -16,7 +16,7 @@ namespace DepupOfficeDesktop.Forms
     /// Berkas asli TIDAK ditulis ulang dari nol: hanya teks/format/paragraf/tabel/gambar yang diubah pengguna yang disunting,
     /// sehingga tabel kompleks, gambar, header/footer, kotak teks, dan format lain tetap utuh setelah disimpan.
     /// </summary>
-    public class DocEditorForm : Form, IMessageFilter
+    public class DocEditorForm : Form, IMessageFilter, IEditorWindow
     {
         public const string TEMPLATE_SURAT = "surat";
         public const string TEMPLATE_CV = "cv";
@@ -52,7 +52,7 @@ namespace DepupOfficeDesktop.Forms
                 BeginInvoke(new Action(() =>
                 {
                     Hide();
-                    using (var v = new ViewerForm(path)) v.ShowDialog(Owner);
+                    using (var v = new ViewerForm(path)) v.ShowDialog(Owner ?? EditorWindows.HostOf(this));
                     Close();
                 }));
             }
@@ -67,14 +67,14 @@ namespace DepupOfficeDesktop.Forms
         private bool _dirty;
         private float _zoom = 1f;
 
-        private Panel _scroll = null!;
-        private Panel _paper = null!;
-        private FlowLayoutPanel _bodyFlow = null!;
+        private DocViewport _vp = null!;
         private Label _titleLbl = null!, _statusLbl = null!;
         private ComboBox _cmbStyle = null!, _cmbFont = null!, _cmbSize = null!;
         private ParaBox? _current;
         private readonly List<List<EBlock>> _undo = new(), _redo = new();
         private readonly System.Windows.Forms.Timer _snapTimer = new() { Interval = 900 };
+        /// <summary>Jumlah kata di bilah status diperbarui setelah jeda mengetik (menghitung seluruh dokumen).</summary>
+        private readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 700 };
         private bool _typingSnapshotTaken;
         private bool _loadingUi;
         private Dictionary<EPara, string> _labels = new();
@@ -134,12 +134,15 @@ namespace DepupOfficeDesktop.Forms
             BuildUi();
             RebuildDocument();
             _snapTimer.Tick += (s, e) => { _snapTimer.Stop(); _typingSnapshotTaken = false; };
+            _statusTimer.Tick += (s, e) => { _statusTimer.Stop(); if (!IsDisposed) UpdateStatus(); };
             Application.AddMessageFilter(this);
             _recover = new AutoRecover(this, "docx", () => _dirty, p => _doc.Save(p),
                 e => { e.OriginalPath = _savePath; e.DisplayName = _displayName; }, recovered);
             FormClosed += (s, e) =>
             {
                 Application.RemoveMessageFilter(this);
+                _snapTimer.Dispose();
+                _statusTimer.Dispose();
                 _recover?.Closed();
                 _recover?.Dispose();
             };
@@ -390,22 +393,14 @@ namespace DepupOfficeDesktop.Forms
             _statusBar.ZoomChanged += pct => SetZoom(pct / 100f);
             _statusLbl = _statusBar.LeftLabel;
 
-            // ---- kertas
-            _scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.CANVAS };
-            Theme.DarkScrollbars(_scroll);
-            _paper = new Panel { BackColor = Color.White };
-            _bodyFlow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.White, Margin = Padding.Empty, Padding = Padding.Empty };
-            _bodyFlow.SizeChanged += (s, e) => LayoutPaper();
-            _paper.Controls.Add(_bodyFlow);
-            _scroll.Controls.Add(_paper);
-            _scroll.Resize += (s, e) => LayoutPaper();
-            _paper.Paint += (s, e) =>
-            {
-                using var pen = new Pen(Color.FromArgb(40, 0, 0, 0));
-                e.Graphics.DrawRectangle(pen, 0, 0, _paper.Width - 1, _paper.Height - 1);
-            };
+            // ---- kertas: hanya blok di sekitar layar yang dibuatkan kontrol, dokumen ratusan halaman tetap ringan
+            _vp = new DocViewport(() => _doc.Body, MakeBlockControl, EstimateHeight) { Dock = DockStyle.Fill, BackColor = Theme.CANVAS };
+            Theme.DarkScrollbars(_vp);
+            _vp.Keep = c => c.ContainsFocus || (_current is { IsDisposed: false } cur && c.Contains(cur));
+            _vp.Removing += c => { if (_current != null && (ReferenceEquals(c, _current) || c.Contains(_current))) _current = null; };
+            _vp.EmptyClick += OnPaperClick;
 
-            Controls.Add(_scroll);
+            Controls.Add(_vp);
             Controls.Add(_statusBar);
             if (_recovered != null)
             {
@@ -547,7 +542,7 @@ namespace DepupOfficeDesktop.Forms
             Snapshot();
             _doc.Page = change(Page);
             MarkDirty();
-            RebuildDocument(_current?.Para, _current?.SelectionStart ?? 0);
+            RebuildDocument(_current?.Para, _current?.SelectionStart ?? 0, keepHeights: 0);
         }
 
         private void MarginMenu()
@@ -606,7 +601,7 @@ namespace DepupOfficeDesktop.Forms
 
         private void FitPageWidth()
         {
-            float avail = _scroll.ClientSize.Width - Theme.S(48);
+            float avail = _vp.ClientSize.Width - Theme.S(48);
             float at1 = Page.W / 15f * (DeviceDpi / 96f);
             if (at1 > 0) SetZoom((float)Math.Round(avail / at1, 2));
         }
@@ -614,7 +609,7 @@ namespace DepupOfficeDesktop.Forms
         private void ShowWordCount()
         {
             var paras = _doc.AllParas().ToList();
-            int words = paras.Sum(p => p.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length);
+            int words = paras.Sum(p => CountWords(p.Text));
             int chars = paras.Sum(p => p.Text.Length);
             int noSpace = paras.Sum(p => p.Text.Count(c => !char.IsWhiteSpace(c)));
             int nonEmpty = paras.Count(p => p.Text.Trim().Length > 0);
@@ -626,35 +621,33 @@ namespace DepupOfficeDesktop.Forms
         private PageSetup Page => _doc.Page ?? new PageSetup(11906, 16838, false, 1440, 1440, 1440, 1440);
         internal int TextWidthPx => Px(Page.TextWidth);
 
-        private void LayoutPaper()
+        private void SetPaper()
         {
             var pg = Page;
-            int w = Px(pg.W), padL = Px(pg.Left), padT = Px(pg.Top), padB = Px(pg.Bottom);
-            _bodyFlow.Location = new Point(padL, padT);
-            int h = Math.Max(Px(pg.H), padT + _bodyFlow.Height + padB);
-            int x = Math.Max(Theme.S(20), (_scroll.ClientSize.Width - w) / 2);
-            _paper.Bounds = new Rectangle(x + _scroll.AutoScrollPosition.X, Theme.S(20) + _scroll.AutoScrollPosition.Y, w, h);
-            _scroll.AutoScrollMinSize = new Size(w + Theme.S(40), h + Theme.S(40));
+            _vp.SetPaper(Px(pg.W), Px(pg.H), Px(pg.Left), Px(pg.Top), Px(pg.Bottom));
         }
 
         // ================================================================ membangun tampilan dari model
-        private void RebuildDocument(EPara? focusPara = null, int caret = 0)
+        /// <summary>
+        /// Bangun ulang kontrol dari model; posisi gulir dipertahankan. <paramref name="keepHeights"/>: tinggi blok yang sudah
+        /// diketahui dipakai lagi sebagai perkiraan (dikali rasio zoom); 0 = lebar teks berubah, perkirakan ulang semuanya.
+        /// </summary>
+        private void RebuildDocument(EPara? focusPara = null, int caret = 0, float keepHeights = 1f)
         {
             _loadingUi = true;
-            _scroll.SuspendLayout(); _bodyFlow.SuspendLayout();
-            var old = _bodyFlow.Controls.Cast<Control>().ToList();
-            _bodyFlow.Controls.Clear();
-            foreach (var c in old) c.Dispose();
-            _current = null;
-            _labels = _doc.ListLabels();
-            foreach (var b in _doc.Body) _bodyFlow.Controls.Add(MakeBlock(b));
-            _bodyFlow.ResumeLayout(true); _scroll.ResumeLayout(true);
-            _loadingUi = false;
-            LayoutPaper();
+            try
+            {
+                if (_vp.ContainsFocus) ActiveControl = null;   // fokus tidak berpindah-pindah ke kotak yang sedang dibuang
+                _current = null;
+                _labels = _doc.ListLabels();
+                SetPaper();
+                _vp.Reset(keepHeights);
+            }
+            finally { _loadingUi = false; }
             UpdateStatus();
-            var target = focusPara != null ? AllBoxes().FirstOrDefault(x => ReferenceEquals(x.Para, focusPara)) : AllBoxes().FirstOrDefault();
+            var target = focusPara ?? DocOrderParas().FirstOrDefault();
             if (target == null) return;
-            void FocusTarget() { if (target.IsDisposed) return; target.Focus(); target.Select(Math.Min(caret, target.TextLength), 0); _scroll.ScrollControlIntoView(target); }
+            void FocusTarget() { if (!IsDisposed) GoToParagraph(target, caret); }
             if (IsHandleCreated) BeginInvoke(new Action(FocusTarget));
             else
             {
@@ -664,13 +657,21 @@ namespace DepupOfficeDesktop.Forms
             }
         }
 
+        private Control MakeBlockControl(EBlock b)
+        {
+            bool was = _loadingUi;
+            _loadingUi = true;
+            try { return MakeBlock(b); }
+            finally { _loadingUi = was; }
+        }
+
         private Control MakeBlock(EBlock b) => b switch
         {
             EPara p => new ParaHost(this, p, _doc.Body, null, null, TextWidthPx),
             ETable t => new TableHost(this, t),
             EImage im => MakeImageBlock(im),
             EBreak br => MakeBreakBlock(br),
-            _ => new Panel()
+            _ => new Panel { Width = TextWidthPx, Height = Theme.S(20), BackColor = Color.White }
         };
 
         private Control MakeImageBlock(EImage im)
@@ -678,13 +679,17 @@ namespace DepupOfficeDesktop.Forms
             var host = new Panel { Width = TextWidthPx, BackColor = Color.White, Margin = new Padding(0, Theme.S(4), 0, Theme.S(4)), Tag = im };
             try
             {
-                using var ms = new MemoryStream(im.Bytes);
-                var img = Image.FromStream(ms);
+                // salin ke bitmap sendiri: gambar dari Image.FromStream butuh alirannya tetap terbuka selama dipakai
+                Bitmap img;
+                using (var ms = new MemoryStream(im.Bytes))
+                using (var raw = Image.FromStream(ms))
+                    img = new Bitmap(raw);
                 int w = (int)(TextWidthPx * im.WidthFrac), h = (int)(w * (double)img.Height / Math.Max(1, img.Width));
                 var pb = new PictureBox { Image = img, SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(w, h), Location = new Point((TextWidthPx - w) / 2, 0), Cursor = Cursors.Hand };
+                pb.Disposed += (s, e) => img.Dispose();
                 host.Height = h;
                 host.Controls.Add(pb);
-                pb.ContextMenuStrip = BlockMenu(im, "gambar");
+                pb.ContextMenuStrip = BlockMenu(pb, im, "gambar");
             }
             catch { host.Height = Theme.S(30); }
             return host;
@@ -692,25 +697,225 @@ namespace DepupOfficeDesktop.Forms
 
         private Control MakeBreakBlock(EBreak br)
         {
-            var l = new Label { Width = TextWidthPx, Height = Theme.S(22), Text = "──────── Pemisah halaman ────────", TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.PAPER_MUTED, Font = Theme.FontBody(8.5f), Tag = br };
-            l.ContextMenuStrip = BlockMenu(br, "pemisah halaman");
+            var l = new Label { Width = TextWidthPx, Height = Theme.S(22), Margin = Padding.Empty, BackColor = Color.White, Text = "──────── Pemisah halaman ────────", TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.PAPER_MUTED, Font = Theme.FontBody(8.5f), Tag = br };
+            l.ContextMenuStrip = BlockMenu(l, br, "pemisah halaman");
             return l;
         }
 
-        private ContextMenuStrip BlockMenu(EBlock b, string what)
+        /// <summary>Menu "Hapus" gambar / pemisah halaman; ikut dibuang bersama kontrolnya.</summary>
+        private ContextMenuStrip BlockMenu(Control owner, EBlock b, string what)
         {
             var m = new ContextMenuStrip();
-            m.Items.Add("Hapus " + what, null, (s, e) => { Snapshot(); _doc.Body.Remove(b); MarkDirty(); RebuildDocument(); });
+            // dijalankan setelah menu tertutup: kontrol pemilik menu ikut dibuang saat bloknya dihapus
+            m.Items.Add("Hapus " + what, null, (s, e) => BeginInvoke(new Action(() => DeleteBlock(b))));
+            owner.Disposed += (s, e) => m.Dispose();
             return m;
         }
 
+        private void DeleteBlock(EBlock b)
+        {
+            int i = _doc.Body.IndexOf(b);
+            if (i < 0) return;
+            Snapshot();
+            _doc.Body.RemoveAt(i);
+            MarkDirty();
+            _vp.Sync();
+            RefreshLabels();
+            var near = _doc.Body.Skip(i).OfType<EPara>().FirstOrDefault() ?? _doc.Body.Take(i).OfType<EPara>().LastOrDefault();
+            if (near != null) GoToParagraph(near);
+        }
+
+        /// <summary>Perkiraan tinggi blok yang belum dibuatkan kontrol (dikoreksi begitu bloknya tampil).</summary>
+        private int EstimateHeight(EBlock b)
+        {
+            switch (b)
+            {
+                case EPara p: return EstimatePara(p, TextWidthPx);
+                case ETable t: return EstimateTable(t);
+                case EImage im: return (int)(TextWidthPx * im.WidthFrac * im.HPx / Math.Max(1, im.WPx)) + Theme.S(8);
+                case EBreak: return Theme.S(22);
+                default: return Theme.S(20);
+            }
+        }
+
+        private int EstimatePara(EPara p, int width)
+        {
+            var eff = _doc.EffPara(p.Pf);
+            var f = _doc.RunBase(p.Pf).Over(p.Fmts.Length > 0 ? p.Fmts[0] : null);
+            float fontPx = (f.Sz ?? 22) / 2f * _zoom * DeviceDpi / 72f;
+            float lineH = fontPx * 1.22f;
+            float rule = (eff.Line ?? 240) / 15f * PxScale;
+            if (eff.LineRule == "exact") lineH = rule;
+            else if (eff.LineRule == "atLeast") lineH = Math.Max(lineH, rule);
+            else lineH *= (eff.Line ?? 240) / 240f;
+            int indent = Px(Math.Max(0, (eff.Left ?? 0) + Math.Max(0, eff.FirstLine ?? 0) + (eff.Right ?? 0)));
+            float perLine = Math.Max(4f, (width - indent) / Math.Max(1f, fontPx * 0.45f));   // ±0,45 em per huruf
+            int lines = 0, start = 0;
+            string text = p.Text;
+            for (int i = 0; i <= text.Length; i++)
+                if (i == text.Length || text[i] == '\n') { lines += Math.Max(1, (int)Math.Ceiling((i - start) * 1.03f / perLine)); start = i + 1; }   // +3%: kata yang pindah baris
+            int h = (int)Math.Ceiling(lines * lineH) + Px(eff.Before ?? 0) + Px(eff.After ?? 0) + 2;
+            foreach (var im in p.Images)
+            {
+                int w = im.Cx > 0 ? (int)(im.Cx / 12700.0 * 96 / 72 * PxScale) : (int)(120 * PxScale);
+                int ih = im.Cy > 0 ? (int)(im.Cy / 12700.0 * 96 / 72 * PxScale) : w;
+                if (w > width && w > 0) ih = (int)(ih * (double)width / w);
+                h += Math.Max(8, ih) + 4;
+            }
+            if (p.HasObject) h += Theme.S(18);
+            return Math.Max(h, (int)(fontPx * 1.1f));
+        }
+
+        private int EstimateTable(ETable t)
+        {
+            int cols = t.Grid.Count > 0 ? t.Grid.Count : Math.Max(1, t.Rows.Count == 0 ? 1 : t.Rows.Max(r => r.Cells.Sum(c => Math.Max(1, c.Span))));
+            var grid = t.Grid.Count > 0 ? t.Grid : Enumerable.Repeat(2000, cols).ToList();
+            double k = Math.Min(1.0, TextWidthPx / (double)Math.Max(1, Px(Math.Max(1, grid.Sum()))));
+            int total = 0;
+            foreach (var row in t.Rows)
+            {
+                int rh = 22, col = 0;
+                foreach (var cell in row.Cells)
+                {
+                    int span = Math.Max(1, cell.Span), w = 0;
+                    for (int i = col; i < col + span && i < grid.Count; i++) w += (int)(Px(grid[i]) * k);
+                    if (!cell.VCont) rh = Math.Max(rh, cell.Paras.Sum(p => EstimatePara(p, Math.Max(20, w - 10))) + 10 + (cell.Locked ? Theme.S(18) : 0));
+                    col += span;
+                }
+                total += rh;
+            }
+            return total + 1 + 6;
+        }
+
+        /// <summary>Kotak paragraf yang sedang punya kontrol (di sekitar layar), urut dokumen.</summary>
         internal IEnumerable<ParaBox> AllBoxes()
         {
-            foreach (Control c in _bodyFlow.Controls)
+            foreach (var c in _vp.LiveControls())
             {
                 if (c is ParaHost ph) yield return ph.Box;
-                else if (c is TableHost th) foreach (var b in th.Boxes()) yield return b;
+                else if (c is TableHost th) foreach (var b in th.Boxes().ToList()) yield return b;
             }
+        }
+
+        // ================================================================ navigasi (kotak paragraf dibuat saat dituju)
+        /// <summary>Paragraf yang punya kotak teks, urut dokumen: paragraf body dan isi tabel baris demi baris (sel gabungan dilewati).</summary>
+        internal List<EPara> DocOrderParas()
+        {
+            var list = new List<EPara>();
+            foreach (var b in _doc.Body)
+                if (b is EPara p) list.Add(p);
+                else if (b is ETable t)
+                    foreach (var r in t.Rows) foreach (var c in r.Cells) if (!c.VCont) list.AddRange(c.Paras);
+            return list;
+        }
+
+        /// <summary>Blok body yang memuat paragraf ini: paragraf itu sendiri, atau tabelnya.</summary>
+        private EBlock? BlockOf(EPara p)
+        {
+            foreach (var b in _doc.Body)
+            {
+                if (ReferenceEquals(b, p)) return b;
+                if (b is ETable t)
+                    foreach (var r in t.Rows)
+                        foreach (var c in r.Cells)
+                            if (!c.VCont && c.Paras.Any(x => ReferenceEquals(x, p))) return t;
+            }
+            return null;
+        }
+
+        private static ParaBox? BoxIn(Control? c, EPara p) => c switch
+        {
+            ParaHost ph when ReferenceEquals(ph.Box.Para, p) => ph.Box,
+            TableHost th => th.Boxes().FirstOrDefault(b => ReferenceEquals(b.Para, p)),
+            _ => null
+        };
+
+        /// <summary>Pindah ke paragraf (kotaknya dibuat bila belum ada), letakkan kursor atau pilih teks, lalu gulir seperlunya.</summary>
+        internal ParaBox? GoToParagraph(EPara p, int caret = 0, int length = 0)
+        {
+            var block = BlockOf(p);
+            if (block == null) return null;
+            var box = BoxIn(_vp.Ensure(block), p);
+            if (box == null || box.IsDisposed) return null;
+            int at = Math.Clamp(caret, 0, box.TextLength);
+            box.Focus();
+            box.Select(at, Math.Clamp(length, 0, box.TextLength - at));
+            if (!ReferenceEquals(_current, box)) OnBoxFocused(box);   // jendela belum aktif: Focus() tidak memicu GotFocus
+            RevealCaret(box);
+            return box;
+        }
+
+        [DllImport("user32.dll")] private static extern bool GetCaretPos(out Point p);
+
+        /// <summary>Gulir seperlunya agar kursor teks di kotak ini terlihat (mis. mengetik di paragraf yang sudah digulir menjauh).</summary>
+        internal void RevealCaret(ParaBox box)
+        {
+            if (box.IsDisposed || !box.IsHandleCreated || !_vp.IsHandleCreated) return;
+            if (!box.Focused || !GetCaretPos(out var pt))
+                pt = box.GetPositionFromCharIndex(Math.Min(box.SelectionStart + box.SelectionLength, box.TextLength));
+            int line = Math.Max(Theme.S(16), (int)((box.FormatAtCaret().Sz ?? 22) / 2f * _zoom * DeviceDpi / 72f * 1.35f));
+            _vp.Reveal(box, new Rectangle(pt.X, pt.Y, 2, line), Theme.S(24));
+        }
+
+        /// <summary>Kotak paragraf yang terlihat dan paling dekat dengan titik ini (koordinat area kertas).</summary>
+        private (ParaBox Box, Rectangle Rect)? BoxAt(Point pt)
+        {
+            (ParaBox, Rectangle)? best = null;
+            long bestD = long.MaxValue;
+            foreach (var b in AllBoxes())
+            {
+                if (b.IsDisposed || !b.IsHandleCreated || !b.Visible) continue;
+                var r = _vp.RectangleToClient(b.RectangleToScreen(b.ClientRectangle));
+                if (r.Bottom <= 0 || r.Top >= _vp.ClientSize.Height) continue;   // di luar layar, termasuk yang diparkir
+                long dy = pt.Y < r.Top ? r.Top - pt.Y : pt.Y >= r.Bottom ? pt.Y - r.Bottom + 1 : 0;
+                long dx = pt.X < r.Left ? r.Left - pt.X : pt.X >= r.Right ? pt.X - r.Right + 1 : 0;
+                long d = dy * 4 + dx;
+                if (d < bestD) { best = (b, r); bestD = d; }
+            }
+            return best;
+        }
+
+        /// <summary>Letakkan kursor di titik ini (koordinat area kertas) pada kotak paragraf terdekat.</summary>
+        private bool PlaceCaretAt(Point pt)
+        {
+            var hit = BoxAt(pt);
+            if (hit == null) return false;
+            var (box, r) = hit.Value;
+            int idx;
+            if (pt.Y >= r.Bottom) idx = box.TextLength;   // di bawah paragraf: akhir paragraf
+            else if (pt.Y < r.Top) idx = 0;
+            else
+            {
+                var local = box.PointToClient(_vp.PointToScreen(pt));
+                idx = box.GetCharIndexFromPosition(new Point(Math.Clamp(local.X, 0, Math.Max(0, box.Width - 1)), local.Y));
+            }
+            box.Focus();
+            box.Select(Math.Clamp(idx, 0, box.TextLength), 0);
+            if (!ReferenceEquals(_current, box)) OnBoxFocused(box);
+            RevealCaret(box);
+            return true;
+        }
+
+        /// <summary>Klik di kertas di luar teks (margin, di bawah paragraf terakhir): kursor ke baris terdekat, seperti Word.</summary>
+        private void OnPaperClick(Point pt)
+        {
+            if (_vp.PaperBounds.Contains(pt)) PlaceCaretAt(pt);
+        }
+
+        /// <summary>Page Up / Page Down: gulir satu layar, kursor ikut ke posisi layar yang sama.</summary>
+        private void PageMove(ParaBox box, int dir)
+        {
+            if (!box.IsHandleCreated) return;
+            if (!box.Focused || !GetCaretPos(out var cp)) cp = box.GetPositionFromCharIndex(box.SelectionStart);
+            var at = _vp.PointToClient(box.PointToScreen(cp));
+            int before = _vp.ScrollY;
+            _vp.ScrollBy(0, dir * Math.Max(Theme.S(40), _vp.ClientSize.Height - Theme.S(40)));
+            var pt = new Point(Math.Clamp(at.X, 0, Math.Max(0, _vp.ClientSize.Width - 1)), Math.Clamp(at.Y + Theme.S(4), 0, Math.Max(0, _vp.ClientSize.Height - 1)));
+            if (_vp.ScrollY != before && PlaceCaretAt(pt)) return;
+            // sudah di awal / akhir dokumen: kursor ke paragraf pertama / terakhir
+            var paras = DocOrderParas();
+            var target = dir > 0 ? paras.LastOrDefault() : paras.FirstOrDefault();
+            if (target != null) GoToParagraph(target, dir > 0 ? int.MaxValue : 0);
         }
 
         internal string? LabelFor(EPara p) => _labels.TryGetValue(p, out var l) ? l : null;
@@ -727,6 +932,7 @@ namespace DepupOfficeDesktop.Forms
             if (!_dirty) { _dirty = true; UpdateTitle(); }
             _recover?.Changed();
             _redo.Clear();
+            _statusTimer.Stop(); _statusTimer.Start();
         }
 
         private void UpdateTitle()
@@ -745,10 +951,24 @@ namespace DepupOfficeDesktop.Forms
                 (11907, 18720) or (18720, 11907) => "F4",
                 _ => $"{pg.W / 567.0:0.#}×{pg.H / 567.0:0.#} cm"
             };
-            int words = _doc.AllParas().Sum(p => p.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length);
+            int words = _doc.AllParas().Sum(p => CountWords(p.Text));
             _statusLbl.Text = $"{size} {(pg.Landscape || pg.W > pg.H ? "lanskap" : "potret")}     {words:N0} kata     Bahasa Indonesia";
             _statusBar.RightText = "Ctrl + roda mouse untuk zoom";
             _statusBar.SetZoom((int)Math.Round(_zoom * 100));
+        }
+
+        /// <summary>Jumlah kata (dipisah spasi), tanpa membuat larik potongan teks.</summary>
+        private static int CountWords(string s)
+        {
+            int n = 0;
+            bool inWord = false;
+            foreach (char ch in s)
+            {
+                bool ws = char.IsWhiteSpace(ch);
+                if (!ws && !inWord) n++;
+                inWord = !ws;
+            }
+            return n;
         }
 
         private void SetZoom(float z)
@@ -756,8 +976,9 @@ namespace DepupOfficeDesktop.Forms
             z = Math.Clamp(z, 0.5f, 2.5f);
             if (Math.Abs(z - _zoom) < 0.001f) return;
             var focus = _current?.Para; int caret = _current?.SelectionStart ?? 0;
+            float ratio = z / _zoom;
             _zoom = z;
-            RebuildDocument(focus, caret);
+            RebuildDocument(focus, caret, ratio);
         }
 
         // ================================================================ undo / redo
@@ -793,11 +1014,16 @@ namespace DepupOfficeDesktop.Forms
 
         private void Restore(List<EBlock> body)
         {
+            // kursor tetap di paragraf ke-n yang sama dan posisi gulir dipertahankan, bukan kembali ke awal dokumen
+            var cur = _current is { IsDisposed: false } c ? c : null;
+            int idx = cur != null ? DocOrderParas().IndexOf(cur.Para) : -1;
+            int caret = cur?.SelectionStart ?? 0;
             _doc.Body.Clear(); _doc.Body.AddRange(body);
             _typingSnapshotTaken = false;
             _dirty = true; UpdateTitle();
             _recover?.Changed();
-            RebuildDocument();
+            var paras = DocOrderParas();
+            RebuildDocument(idx >= 0 && paras.Count > 0 ? paras[Math.Min(idx, paras.Count - 1)] : null, caret);
         }
 
         // ================================================================ fokus & toolbar sinkron
@@ -993,22 +1219,22 @@ namespace DepupOfficeDesktop.Forms
             (replace ? r : q).Focus();
         }
 
+        /// <summary>Cari di model (seluruh dokumen, termasuk paragraf yang belum dibuatkan kotak), mulai dari kursor.</summary>
         private bool FindNext(string q, StringComparison cmp)
         {
             if (q.Length == 0) return false;
-            var boxes = AllBoxes().ToList();
-            if (boxes.Count == 0) return false;
-            int start = _current != null ? Math.Max(0, boxes.IndexOf(_current)) : 0;
-            int from = _current != null ? _current.SelectionStart + Math.Max(1, _current.SelectionLength) : 0;
-            for (int k = 0; k <= boxes.Count; k++)
+            var paras = DocOrderParas();
+            if (paras.Count == 0) return false;
+            var cur = _current is { IsDisposed: false } c ? c : null;
+            int start = cur != null ? Math.Max(0, paras.IndexOf(cur.Para)) : 0;
+            int from = cur != null ? cur.SelectionStart + Math.Max(1, cur.SelectionLength) : 0;
+            for (int k = 0; k <= paras.Count; k++)
             {
-                var b = boxes[(start + k) % boxes.Count];
-                int pos = k == 0 ? (from <= b.TextLength ? b.Text.IndexOf(q, from, cmp) : -1) : b.Text.IndexOf(q, cmp);
-                if (k == boxes.Count && pos >= from) pos = -1;
+                var p = paras[(start + k) % paras.Count];
+                int pos = k == 0 ? (from <= p.Text.Length ? p.Text.IndexOf(q, from, cmp) : -1) : p.Text.IndexOf(q, cmp);
+                if (k == paras.Count && pos >= from) pos = -1;
                 if (pos < 0) continue;
-                b.Focus(); b.Select(pos, q.Length);
-                _scroll.ScrollControlIntoView(b);
-                return true;
+                return GoToParagraph(p, pos, q.Length) != null;
             }
             return false;
         }
@@ -1083,7 +1309,9 @@ namespace DepupOfficeDesktop.Forms
             _doc.Body.Insert(at, t);
             if (at + 1 >= _doc.Body.Count || _doc.Body[at + 1] is not EPara) _doc.Body.Insert(at + 1, NewNormalPara());
             MarkDirty();
-            RebuildDocument(t.Rows[0].Cells[0].Paras[0]);
+            _vp.Sync();
+            RefreshLabels();
+            GoToParagraph(t.Rows[0].Cells[0].Paras[0]);
         }
 
         private void InsertImage()
@@ -1098,9 +1326,10 @@ namespace DepupOfficeDesktop.Forms
                 var ext = Path.GetExtension(ofd.FileName).TrimStart('.').ToLowerInvariant() == "png" ? "png" : "jpeg";
                 Snapshot();
                 int at = CurrentBodyIndex() + 1;
-                _doc.Body.Insert(at, new EImage(bytes, ext, img.Width, img.Height));
+                var block = new EImage(bytes, ext, img.Width, img.Height);
+                _doc.Body.Insert(at, block);
                 MarkDirty();
-                RebuildDocument(_current?.Para);
+                ShowInserted(block);
             }
             catch (Exception ex) { Msg.Show(this, "Gambar tidak dapat dibaca: " + ex.Message, "Editor Word", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
@@ -1115,9 +1344,20 @@ namespace DepupOfficeDesktop.Forms
             int at = CurrentBodyIndex() + 1;
             // TTD kira-kira 4,5 cm lebarnya: pecahan dari lebar teks halaman
             float frac = Math.Clamp(2551f / Math.Max(1, Page.TextWidth), 0.12f, 0.5f);
-            _doc.Body.Insert(at, new EImage(ms.ToArray(), "png", sig.Width, sig.Height, frac));
+            var block = new EImage(ms.ToArray(), "png", sig.Width, sig.Height, frac);
+            _doc.Body.Insert(at, block);
             MarkDirty();
-            RebuildDocument(_current?.Para);
+            ShowInserted(block);
+        }
+
+        /// <summary>Blok baru di bawah kursor: tampilkan, kursor tetap di paragrafnya.</summary>
+        private void ShowInserted(EBlock block)
+        {
+            var keep = _current;
+            _vp.Sync();
+            RefreshLabels();
+            _vp.RevealBlock(block);
+            if (keep is { IsDisposed: false }) keep.Focus();
         }
 
         private void InsertPageBreak()
@@ -1128,7 +1368,9 @@ namespace DepupOfficeDesktop.Forms
             var np = NewNormalPara();
             _doc.Body.Insert(at + 1, np);
             MarkDirty();
-            RebuildDocument(np);
+            _vp.Sync();
+            RefreshLabels();
+            GoToParagraph(np);
         }
 
         private void PageSetupDialog()
@@ -1155,7 +1397,7 @@ namespace DepupOfficeDesktop.Forms
             Snapshot();
             _doc.Page = new PageSetup(w, h, land, m ?? pg.Top, m ?? pg.Right, m ?? pg.Bottom, m ?? pg.Left);
             MarkDirty();
-            RebuildDocument(_current?.Para, _current?.SelectionStart ?? 0);
+            RebuildDocument(_current?.Para, _current?.SelectionStart ?? 0, keepHeights: 0);
         }
 
         // ================================================================ struktur paragraf (dipanggil ParaBox)
@@ -1187,15 +1429,24 @@ namespace DepupOfficeDesktop.Forms
             int idx = list.IndexOf(p);
             list.Insert(idx + 1, np);
             box.RenderAll();
-            var host = (ParaHost)box.Parent!;
-            var newHost = host.CloneFor(np);
-            newHost.Box.TypingFormat = right.Length == 0 && carry != CharFmt.EMPTY ? carry : null;
-            var flow = (FlowLayoutPanel)host.Parent!;
-            flow.Controls.Add(newHost);
-            flow.Controls.SetChildIndex(newHost, flow.Controls.GetChildIndex(host) + 1);
+            ParaBox? nb;
+            if (box.Table == null) nb = BoxIn(_vp.Ensure(np), np);   // paragraf body: kotaknya dibuat area kertas
+            else
+            {
+                var host = (ParaHost)box.Parent!;
+                var newHost = host.CloneFor(np);
+                var flow = (FlowLayoutPanel)host.Parent!;
+                flow.Controls.Add(newHost);
+                flow.Controls.SetChildIndex(newHost, flow.Controls.GetChildIndex(host) + 1);
+                nb = newHost.Box;
+            }
             RefreshLabels();
             MarkDirty();
-            newHost.Box.Focus(); newHost.Box.Select(0, 0);
+            if (nb == null) { RebuildDocument(np); return; }
+            nb.TypingFormat = right.Length == 0 && carry != CharFmt.EMPTY ? carry : null;
+            if (nb.TypingFormat != null) nb.RenderAll();   // paragraf kosong memakai huruf yang dibawa dari Enter
+            nb.Focus(); nb.Select(0, 0);
+            RevealCaret(nb);
         }
 
         internal void MergeWithPrevious(ParaBox box)
@@ -1213,14 +1464,29 @@ namespace DepupOfficeDesktop.Forms
             prev.Fmts = prev.Fmts.Concat(box.Para.Fmts).ToArray();
             prev.Images.AddRange(box.Para.Images);
             list.RemoveAt(idx);
-            var host = (ParaHost)box.Parent!;
-            var flow = (FlowLayoutPanel)host.Parent!;
-            var prevHost = flow.Controls.OfType<ParaHost>().First(h => ReferenceEquals(h.Box.Para, prev));
-            flow.Controls.Remove(host); host.Dispose();
-            prevHost.Rebuild();
+            ParaBox? pb;
+            if (box.Table == null)
+            {
+                // paragraf body: kotak paragraf sebelumnya bisa saja belum dibuat (jauh dari layar)
+                pb = BoxIn(_vp.ControlOf(prev), prev) ?? BoxIn(_vp.Ensure(prev), prev);
+                if (pb == null) { RefreshLabels(); MarkDirty(); RebuildDocument(prev, caret); return; }
+                ((ParaHost)pb.Parent!).Rebuild();
+                pb.Focus(); pb.Select(caret, 0);
+                _vp.Sync();   // kotak paragraf yang digabung dibuang
+            }
+            else
+            {
+                var host = (ParaHost)box.Parent!;
+                var flow = (FlowLayoutPanel)host.Parent!;
+                var prevHost = flow.Controls.OfType<ParaHost>().First(h => ReferenceEquals(h.Box.Para, prev));
+                flow.Controls.Remove(host); host.Dispose();
+                prevHost.Rebuild();
+                pb = prevHost.Box;
+                pb.Focus(); pb.Select(caret, 0);
+            }
             RefreshLabels();
             MarkDirty();
-            prevHost.Box.Focus(); prevHost.Box.Select(caret, 0);
+            RevealCaret(pb);
         }
 
         private void ToggleListOff(ParaBox box)
@@ -1243,52 +1509,79 @@ namespace DepupOfficeDesktop.Forms
             box.Para.Images.AddRange(next.Images);
             list.RemoveAt(idx + 1);
             var host = (ParaHost)box.Parent!;
-            var flow = (FlowLayoutPanel)host.Parent!;
-            var nextHost = flow.Controls.OfType<ParaHost>().FirstOrDefault(h => ReferenceEquals(h.Box.Para, next));
-            if (nextHost != null) { flow.Controls.Remove(nextHost); nextHost.Dispose(); }
+            if (box.Table == null) _vp.Sync();   // kotak paragraf berikutnya (bila sudah dibuat) dibuang
+            else
+            {
+                var flow = (FlowLayoutPanel)host.Parent!;
+                var nextHost = flow.Controls.OfType<ParaHost>().FirstOrDefault(h => ReferenceEquals(h.Box.Para, next));
+                if (nextHost != null) { flow.Controls.Remove(nextHost); nextHost.Dispose(); }
+            }
             host.Rebuild();
             RefreshLabels(); MarkDirty();
             host.Box.Focus(); host.Box.Select(caret, 0);
+            RevealCaret(host.Box);
         }
 
-        /// <summary>Tempel teks polos; baris baru menjadi paragraf baru.</summary>
+        /// <summary>
+        /// Tempel teks polos; baris baru menjadi paragraf baru (format paragraf dan huruf di kursor ikut). Semua paragraf
+        /// disisipkan ke model sekaligus, jadi menempel ribuan baris tidak membuat ribuan kotak satu per satu.
+        /// </summary>
         internal void PasteText(ParaBox box)
         {
             string text;
             try { text = Clipboard.GetText(TextDataFormat.UnicodeText); } catch { return; }
             if (string.IsNullOrEmpty(text)) return;
             text = text.Replace("\r\n", "\n").Replace('\r', '\n');
-            var lines = text.Split('\n');
             Snapshot();
+            // sel berisi tabel bersarang: jumlah paragrafnya tetap, baris baru menjadi pindah baris biasa
+            if (!text.Contains('\n') || box.Cell?.Locked == true) { box.SelectedText = text; return; }
+            var lines = text.Split('\n');
             box.SelectedText = lines[0];
-            if (lines.Length == 1) return;
-            var cur = box;
+            var p = box.Para;
+            int pos = Math.Clamp(box.SelectionStart, 0, p.Text.Length);
+            var carry = pos > 0 && pos - 1 < p.Fmts.Length ? p.Fmts[pos - 1] : p.Fmts.FirstOrDefault() ?? CharFmt.EMPTY;
+            string right = p.Text[pos..];
+            var rightF = p.Fmts.Skip(pos).ToArray();
+            p.Text = p.Text[..pos];
+            p.Fmts = p.Fmts.Take(pos).ToArray();
+            var list = box.OwnerList;
+            int at = list.IndexOf(p) + 1, tpl = p.Origin >= 0 ? p.Origin : p.Tpl;
+            EPara last = p;
             for (int i = 1; i < lines.Length; i++)
             {
-                SplitParagraph(cur);
-                cur = _current ?? cur;
-                cur.SelectedText = lines[i];
+                bool end = i == lines.Length - 1;
+                var fmts = Enumerable.Repeat(carry, lines[i].Length);
+                last = new EPara(-1, end ? lines[i] + right : lines[i], (end ? fmts.Concat(rightF) : fmts).ToArray(), p.Pf with { }, tpl);
+                list.Insert(at++, last);
             }
+            box.RenderAll();
+            MarkDirty();
+            int caret = lines[^1].Length;
+            if (box.Table is { } table)
+            {
+                // paragraf baru di sel tabel: tabelnya dibangun ulang setelah tombol selesai diproses (kotak ini ikut dibuang)
+                BeginInvoke(new Action(() => { _vp.Rebuild(table); RefreshLabels(); GoToParagraph(last, caret); }));
+                return;
+            }
+            _vp.Sync();
+            RefreshLabels();
+            GoToParagraph(last, caret);
         }
 
+        /// <summary>Panah di tepi paragraf: pindah ke paragraf sebelum / sesudahnya (kotaknya dibuat bila belum ada).</summary>
         internal void MoveFocus(ParaBox from, int dir)
         {
-            var all = AllBoxes().ToList();
-            int i = all.IndexOf(from);
-            int j = i + dir;
-            if (j < 0 || j >= all.Count) return;
-            var to = all[j];
-            to.Focus();
-            to.Select(dir > 0 ? 0 : to.TextLength, 0);
-            to.Parent?.Parent?.Focus();
-            to.Focus();
-            _scroll.ScrollControlIntoView(to);
+            var all = DocOrderParas();
+            int i = all.IndexOf(from.Para), j = i + dir;
+            if (i < 0 || j < 0 || j >= all.Count) return;
+            GoToParagraph(all[j], dir > 0 ? 0 : int.MaxValue);
         }
 
         // ================================================================ tabel (dipanggil TableHost)
         internal void TableOp(ETable t, ERow row, ECell cell, string op)
         {
-            int ri = t.Rows.IndexOf(row), ci = row.Cells.IndexOf(cell);
+            int ri = t.Rows.IndexOf(row), ci = row.Cells.IndexOf(cell), bodyIdx = _doc.Body.IndexOf(t);
+            if (ri < 0 || ci < 0 || bodyIdx < 0) return;   // tabel / baris sudah berubah sejak menu dibuka
             Snapshot();
             switch (op)
             {
@@ -1328,8 +1621,21 @@ namespace DepupOfficeDesktop.Forms
                     break;
             }
             MarkDirty();
-            var focus = _doc.Body.Contains(t) && t.Rows.Count > 0 ? t.Rows[Math.Clamp(ri, 0, t.Rows.Count - 1)].Cells.FirstOrDefault()?.Paras.FirstOrDefault() : null;
-            RebuildDocument(focus);
+            if (_doc.Body.Contains(t) && t.Rows.Count > 0)
+            {
+                _vp.Rebuild(t);
+                RefreshLabels();
+                var focus = t.Rows[Math.Clamp(ri, 0, t.Rows.Count - 1)].Cells.FirstOrDefault(c => !c.VCont)?.Paras.FirstOrDefault();
+                if (focus != null) GoToParagraph(focus);
+            }
+            else
+            {
+                // tabel dihapus: kursor ke paragraf yang tadinya sesudah tabel
+                _vp.Sync();
+                RefreshLabels();
+                var near = _doc.Body.Skip(bodyIdx).OfType<EPara>().FirstOrDefault() ?? _doc.Body.OfType<EPara>().LastOrDefault();
+                if (near != null) GoToParagraph(near);
+            }
         }
 
         // ================================================================ simpan / pratinjau
@@ -1371,6 +1677,7 @@ namespace DepupOfficeDesktop.Forms
                 if (_recoveredNotice != null) _recoveredNotice.Visible = false;
                 AppStorage.AddRecent(path);
                 AppStorage.SetLastJob("Dokumen Word disimpan", path);
+                _documentSaved?.Invoke(path);
                 UpdateTitle();
                 var paras = _doc.AllParas();
                 RebuildDocument(focusIdx >= 0 && focusIdx < paras.Count ? paras[focusIdx] : null, caret);
@@ -1417,6 +1724,16 @@ namespace DepupOfficeDesktop.Forms
                 case Keys.Control | Keys.V: case Keys.Shift | Keys.Insert: if (ActiveControlDeep() is ParaBox pb) { PasteText(pb); return true; } break;
                 case Keys.Control | Keys.D1: case Keys.Control | Keys.D2: case Keys.Control | Keys.D5: case Keys.Control | Keys.Shift | Keys.L: return true;
                 case Keys.Control | Keys.F: ShowFindReplace(false); return true;
+                // dokumen panjang: Ctrl+Home/End ke awal/akhir dokumen, Page Up/Down satu layar (bukan hanya di dalam satu paragraf)
+                case Keys.Control | Keys.Home:
+                    if (ActiveControlDeep() is ParaBox && DocOrderParas().FirstOrDefault() is { } first) { GoToParagraph(first, 0); return true; }
+                    break;
+                case Keys.Control | Keys.End:
+                    if (ActiveControlDeep() is ParaBox && DocOrderParas().LastOrDefault() is { } last) { GoToParagraph(last, int.MaxValue); return true; }
+                    break;
+                case Keys.PageDown: case Keys.PageUp:
+                    if (ActiveControlDeep() is ParaBox pg) { PageMove(pg, keyData == Keys.PageDown ? 1 : -1); return true; }
+                    break;
                 case Keys.Control | Keys.OemCloseBrackets: StepFont(1); return true;
                 case Keys.Control | Keys.OemOpenBrackets: StepFont(-1); return true;
                 case Keys.Control | Keys.H: ShowFindReplace(true); return true;
@@ -1439,13 +1756,24 @@ namespace DepupOfficeDesktop.Forms
 
         private Control? ActiveControlDeep() { Control? c = ActiveControl; while (c is ContainerControl cc && cc.ActiveControl != null) c = cc.ActiveControl; return c; }
 
-        /// <summary>Ctrl + roda mouse di mana pun di editor = zoom.</summary>
+        /// <summary>
+        /// Roda mouse: Ctrl + roda di mana pun di editor ini = zoom; roda di atas kertas (juga di atas paragraf) menggulir
+        /// dokumen, Shift + roda / roda miring menggeser ke samping.
+        /// </summary>
         public bool PreFilterMessage(ref Message m)
         {
-            const int WM_MOUSEWHEEL = 0x020A;
-            if (m.Msg != WM_MOUSEWHEEL || !ContainsFocus || (ModifierKeys & Keys.Control) == 0) return false;
+            const int WM_MOUSEWHEEL = 0x020A, WM_MOUSEHWHEEL = 0x020E;
+            if (m.Msg != WM_MOUSEWHEEL && m.Msg != WM_MOUSEHWHEEL) return false;
+            if (IsDisposed || Control.FromChildHandle(m.HWnd) is not { } target || !ReferenceEquals(target.FindForm(), this)) return false;
             int delta = (short)((long)m.WParam >> 16);
-            SetZoom(_zoom + (delta > 0 ? 0.1f : -0.1f));
+            if (m.Msg == WM_MOUSEWHEEL && (ModifierKeys & Keys.Control) != 0)
+            {
+                SetZoom(_zoom + (delta > 0 ? 0.1f : -0.1f));
+                return true;
+            }
+            if (!ReferenceEquals(target, _vp) && !_vp.Contains(target)) return false;   // pita, kotak pilihan: roda milik mereka
+            if (m.Msg == WM_MOUSEHWHEEL) _vp.Wheel(-delta, horizontal: true);
+            else _vp.Wheel(delta, horizontal: (ModifierKeys & Keys.Shift) != 0);
             return true;
         }
 
@@ -1453,6 +1781,13 @@ namespace DepupOfficeDesktop.Forms
         internal DocxDocument Doc => _doc;
         internal bool LoadingUi => _loadingUi;
         internal float Zoom => _zoom;
+        internal DocViewport Viewport => _vp;
+
+        // ================================================================ jendela editor (EditorWindows)
+        private Action<string>? _documentSaved;
+        string? IEditorWindow.DocumentPath => _savePath;
+        event Action<string>? IEditorWindow.DocumentSaved { add => _documentSaved += value; remove => _documentSaved -= value; }
+        void IEditorWindow.FlushRecovery() => _recover?.Flush();
     }
 
     // =================================================================================================
@@ -1503,8 +1838,14 @@ namespace DepupOfficeDesktop.Forms
                 var pb = new PictureBox { Size = new Size(Math.Max(8, w), Math.Max(8, h)), SizeMode = PictureBoxSizeMode.Zoom, Image = img, BackColor = img == null ? Theme.PAPER_SOFT : Color.Transparent, Margin = new Padding(0, 2, 6, 2), Cursor = Cursors.Hand };
                 var m = new ContextMenuStrip();
                 var imRef = im;
-                m.Items.Add("Hapus gambar", null, (s, e) => { _ed.Snapshot(); Box.Para.Images.Remove(imRef); _ed.MarkDirty(); BuildImages(); Relayout(); });
+                // setelah menu tertutup: gambar beserta menunya dibuang saat daftar gambar dibangun ulang
+                m.Items.Add("Hapus gambar", null, (s, e) => _ed.BeginInvoke(new Action(() =>
+                {
+                    if (IsDisposed) return;
+                    _ed.Snapshot(); Box.Para.Images.Remove(imRef); _ed.MarkDirty(); BuildImages(); Relayout();
+                })));
                 pb.ContextMenuStrip = m;
+                pb.Disposed += (s, e) => { m.Dispose(); img?.Dispose(); };
                 _imgs.Controls.Add(pb);
             }
             if (p.HasObject)
@@ -1586,22 +1927,31 @@ namespace DepupOfficeDesktop.Forms
             if (Table != null && Cell != null)
             {
                 var row = Table.Rows.First(r => r.Cells.Contains(Cell));
+                var table = Table; var cell = Cell;
+                // dijalankan setelah menu tertutup: tabel dibangun ulang, kotak ini beserta menunya ikut dibuang
+                void Op(string label, string op) => m.Items.Add(label, null, (s, e) => _ed.BeginInvoke(new Action(() => _ed.TableOp(table, row, cell, op))));
                 m.Items.Add(new ToolStripSeparator());
-                m.Items.Add("Sisipkan baris di atas", null, (s, e) => _ed.TableOp(Table, row, Cell, "rowAbove"));
-                m.Items.Add("Sisipkan baris di bawah", null, (s, e) => _ed.TableOp(Table, row, Cell, "rowBelow"));
-                if (Table.Simple)
+                Op("Sisipkan baris di atas", "rowAbove");
+                Op("Sisipkan baris di bawah", "rowBelow");
+                if (table.Simple)
                 {
-                    m.Items.Add("Sisipkan kolom di kanan", null, (s, e) => _ed.TableOp(Table, row, Cell, "colRight"));
-                    m.Items.Add("Hapus kolom", null, (s, e) => _ed.TableOp(Table, row, Cell, "colDel"));
+                    Op("Sisipkan kolom di kanan", "colRight");
+                    Op("Hapus kolom", "colDel");
                 }
-                m.Items.Add("Hapus baris", null, (s, e) => _ed.TableOp(Table, row, Cell, "rowDel"));
+                Op("Hapus baris", "rowDel");
                 m.Items.Add(new ToolStripSeparator());
-                m.Items.Add("Hapus tabel", null, (s, e) => _ed.TableOp(Table, row, Cell, "tableDel"));
+                Op("Hapus tabel", "tableDel");
             }
             return m;
         }
 
         // ---------------------------------------------------------------- tampilan dari model
+        /// <summary>
+        /// Huruf dipakai bersama (tidak pernah dibuang): kotak paragraf dibuat ulang setiap kali digulir ke layar. Satu cache
+        /// per thread UI: objek GDI+ yang sama tidak boleh dipakai dua thread sekaligus.
+        /// </summary>
+        [ThreadStatic] private static Dictionary<(string, float, FontStyle), Font>? _fonts;
+
         internal static Font MakeFont(CharFmt f, float zoom)
         {
             var style = FontStyle.Regular;
@@ -1610,9 +1960,16 @@ namespace DepupOfficeDesktop.Forms
             if (f.U == true) style |= FontStyle.Underline;
             if (f.S == true) style |= FontStyle.Strikeout;
             // Ukuran titik dirender RichTextBox pada DPI layar; cukup dikalikan zoom editor
-            float pt = (f.Sz ?? 22) / 2f * (f.Va is 1 or 2 ? 0.65f : 1f) * zoom;
-            try { return new Font(string.IsNullOrWhiteSpace(f.Font) ? "Calibri" : f.Font!, Math.Max(1f, pt), style, GraphicsUnit.Point); }
-            catch { return new Font("Calibri", Math.Max(1f, pt), style, GraphicsUnit.Point); }
+            float pt = (float)Math.Round(Math.Max(1f, (f.Sz ?? 22) / 2f * (f.Va is 1 or 2 ? 0.65f : 1f) * zoom), 2);
+            var key = (string.IsNullOrWhiteSpace(f.Font) ? "Calibri" : f.Font!, pt, style);
+            var fonts = _fonts ??= new();
+            if (fonts.TryGetValue(key, out var hit)) return hit;
+            Font font;
+            try { font = new Font(key.Item1, pt, style, GraphicsUnit.Point); }
+            catch { font = new Font("Calibri", pt, style, GraphicsUnit.Point); }
+            if (fonts.Count > 512) fonts.Clear();   // hanya lupa; huruf yang masih dipakai kontrol tetap hidup
+            fonts[key] = font;
+            return font;
         }
 
         internal static Color ColorOf(int? argb, Color auto) => argb is null or CharFmt.AUTO ? auto : Color.FromArgb(argb.Value | unchecked((int)0xFF000000));
@@ -1770,7 +2127,22 @@ namespace DepupOfficeDesktop.Forms
         protected override void OnSelectionChanged(EventArgs e)
         {
             base.OnSelectionChanged(e);
-            if (!_suppress && Focused) _ed.SyncToolbar();
+            if (!_suppress && Focused)
+            {
+                _ed.SyncToolbar();
+                _ed.RevealCaret(this);   // mengetik / panah di paragraf yang sudah digulir menjauh: tampilkan lagi
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                var m = ContextMenuStrip;
+                ContextMenuStrip = null;
+                m?.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -1868,7 +2240,7 @@ namespace DepupOfficeDesktop.Forms
         {
             if (_layoutPending || !IsHandleCreated) { if (!IsHandleCreated) DoLayout(); return; }
             _layoutPending = true;
-            BeginInvoke(new Action(() => { _layoutPending = false; DoLayout(); }));
+            BeginInvoke(new Action(() => { _layoutPending = false; if (!IsDisposed) DoLayout(); }));
         }
 
         private readonly List<int> _rowY = new();

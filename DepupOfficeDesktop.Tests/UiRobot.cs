@@ -54,7 +54,9 @@ public sealed class UiRobot : IDisposable
         {
             var h = TopNativeDialog();
             if (h != IntPtr.Zero) { HandleNative(h); return; }
-            var form = Application.OpenForms.Cast<Form>().LastOrDefault(f => f.Visible && f.Modal && !_ignore.Contains(f) && !f.IsDisposed);
+            var form = Application.OpenForms.Cast<Form>().LastOrDefault(f => f.Visible && f.Modal && !_ignore.Contains(f) && !f.IsDisposed)
+                // editor terbuka di jendela sendiri (tidak modal): diperlakukan seperti dialog, ditutup bila tidak ada skenario
+                ?? DepupOfficeDesktop.Forms.EditorWindows.All.LastOrDefault(f => f.Visible && f.Enabled && !_ignore.Contains(f));
             if (form != null) HandleForm(form);
         }
         catch (Exception ex) { Log.Add("robot: " + ex.Message); }
@@ -214,13 +216,15 @@ public sealed class UiRobot : IDisposable
         f.Close();
     }
 
-    /// <summary>Jalankan aksi lalu tunggu sampai semua dialog tertutup (maks. <paramref name="seconds"/> detik).</summary>
+    /// <summary>Jalankan aksi lalu tunggu sampai semua dialog dan jendela editor tertutup (maks. <paramref name="seconds"/> detik).</summary>
     public void Run(Action action, int seconds = 90)
     {
         var start = DateTime.Now;
         action();
         // aksi modal sudah kembali di sini; tunggu sisa dialog non-modal / proses latar
-        while ((DateTime.Now - start).TotalSeconds < seconds && (TopNativeDialog() != IntPtr.Zero || Application.OpenForms.Cast<Form>().Any(x => x.Visible && x.Modal && !_ignore.Contains(x))))
+        while ((DateTime.Now - start).TotalSeconds < seconds && (TopNativeDialog() != IntPtr.Zero
+            || Application.OpenForms.Cast<Form>().Any(x => x.Visible && x.Modal && !_ignore.Contains(x))
+            || DepupOfficeDesktop.Forms.EditorWindows.All.Any(x => !_ignore.Contains(x))))
         {
             Application.DoEvents();
             Thread.Sleep(30);

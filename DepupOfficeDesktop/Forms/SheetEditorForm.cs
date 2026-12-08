@@ -75,7 +75,7 @@ namespace DepupOfficeDesktop.Forms
     /// bawah), Urungkan/Ulangi per lembar, templat siap pakai, Voice Reader, Cetak, serta Simpan (Ctrl+S) dan Simpan
     /// Sebagai (.xlsx semua lembar / .csv lembar aktif).
     /// </summary>
-    public class SheetEditorForm : Form
+    public class SheetEditorForm : Form, IEditorWindow
     {
         public const string TEMPLATE_INVOICE = "invoice";
         public const string TEMPLATE_PRESENSI = "presensi";
@@ -580,6 +580,12 @@ namespace DepupOfficeDesktop.Forms
         private AutoRecover? _recover;
         private Recovery.Entry? _recovered;
         private NoticeBar? _recoveredNotice;
+
+        // ================================================================ jendela editor (EditorWindows)
+        private Action<string>? _documentSaved;
+        string? IEditorWindow.DocumentPath => _savePath ?? _sourceFilePath;
+        event Action<string>? IEditorWindow.DocumentSaved { add => _documentSaved += value; remove => _documentSaved -= value; }
+        void IEditorWindow.FlushRecovery() => _recover?.Flush();
 
         private void LoadInitialMatrix()
         {
@@ -2433,6 +2439,7 @@ namespace DepupOfficeDesktop.Forms
             UpdateTitle();
             AppStorage.AddRecent(path);
             AppStorage.SetLastJob("Spreadsheet disimpan", path);
+            _documentSaved?.Invoke(path);
             Theme.Toast(this, "Tersimpan: " + Path.GetFileName(path));
             return true;
         }
