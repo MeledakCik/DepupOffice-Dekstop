@@ -1038,7 +1038,7 @@ namespace DepupOfficeDesktop.Core
 
                 g.DrawString("SALINAN KARTU IDENTITAS (KTP / SIM / ID CARD)", headerFont, headerBrush, a4W / 2f, 90f, sfCenter);
                 string stamp = DateTime.Now.ToString("dd MMMM yyyy", new CultureInfo("id-ID"));
-                g.DrawString($"Dipindai via Depup Office Desktop • Tanggal: {stamp}", subFont, subBrush, a4W / 2f, 145f, sfCenter);
+                g.DrawString($"Dipindai via Depup Office • Tanggal: {stamp}", subFont, subBrush, a4W / 2f, 145f, sfCenter);
 
                 using var linePen = new Pen(ColorTranslator.FromHtml("#CBD5E1"), 3f);
                 g.DrawLine(linePen, 100f, 200f, a4W - 100f, 200f);

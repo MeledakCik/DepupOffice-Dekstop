@@ -415,7 +415,7 @@ namespace DepupOfficeDesktop.Core
 
             var lbl = new Label
             {
-                Text = $"🔒 {fileName}\nBerkas ini dilindungi password. Masukkan password untuk membukanya:",
+                Text = $"{fileName}\nBerkas ini dilindungi password. Masukkan password untuk membukanya:",
                 Font = Theme.FontLabel(9.5f),
                 Location = new Point(18, 16),
                 Size = new Size(424, 44)

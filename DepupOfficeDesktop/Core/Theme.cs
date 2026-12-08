@@ -14,7 +14,10 @@ namespace DepupOfficeDesktop.Core
     public static class Theme
     {
         public const string AppVersion = "4.4.3";
-        public const string AppName = "Depup Office Desktop";
+        public const string AppName = "Depup Office";
+
+        /// <summary>Nama warna kertas Reader (0 Siang, 1 Malam, 2 Sepia, 3 Hijau lembut); sama di Reader dan Pengaturan.</summary>
+        public static string ReaderThemeName(int t) => t switch { 1 => "Malam", 2 => "Sepia", 3 => "Hijau lembut", _ => "Siang" };
 
         /// <summary>Faktor skala total = DPI layar × zoom tampilan (1.0 = 96 DPI, zoom 100%).</summary>
         public static float Scale { get; private set; } = 1f;
@@ -27,8 +30,13 @@ namespace DepupOfficeDesktop.Core
         }
 
         // ================= Zoom tampilan (Ctrl + / Ctrl − / Ctrl 0, seperti VS Code) =================
-        public static readonly float[] ZoomSteps = { 0.7f, 0.8f, 0.9f, 1f, 1.1f, 1.25f, 1.4f, 1.6f };
+        /// <summary>Langkah zoom internal = 80 · 90 · 100 · 110 · 125 · 140 · 160 · 180% dari ukuran bawaan.</summary>
+        public static readonly float[] ZoomSteps = { 0.72f, 0.81f, 0.9f, 0.99f, 1.125f, 1.26f, 1.44f, 1.62f };
+        /// <summary>Skala bawaan. Komponen dirancang pada skala 0,9; skala itu ditampilkan ke pengguna sebagai "100%".</summary>
         public const float DefaultZoom = 0.9f;
+
+        /// <summary>Zoom antarmuka seperti yang dilihat pengguna (100 = ukuran bawaan).</summary>
+        public static int ZoomPercent => (int)Math.Round(Zoom / DefaultZoom * 100);
 
         /// <summary>Zoom antarmuka (bukan isi dokumen). Memengaruhi ukuran komponen & huruf.</summary>
         public static float Zoom { get; private set; } = DefaultZoom;
@@ -416,7 +424,7 @@ namespace DepupOfficeDesktop.Core
             }
             else
             {
-                MessageBox.Show(message, "DEPUP OFFICE", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                DepupOfficeDesktop.Forms.Msg.Show(message, "Depup Office", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
 

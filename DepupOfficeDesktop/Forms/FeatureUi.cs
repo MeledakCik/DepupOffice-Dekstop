@@ -35,11 +35,14 @@ namespace DepupOfficeDesktop.Forms
             var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
             int w = Math.Max(1, Math.Min(S(width), wa.Width - S(40)));
             _innerW = Math.Max(1, w - S(48) - SystemInformation.VerticalScrollBarWidth);
+            // Sisa lebar dibagi rata kiri-kanan: isi tampak di tengah tanpa bilah gulir, dan tetap muat saat bilah gulir muncul
+            // (margin > lebar bilah gulir). Judul, isi, dan tepi kanan tombol memakai margin yang sama.
+            int margin = (w - _innerW) / 2;
 
             var subtitleFont = Theme.FontBody(9.5f);
             int subtitleHeight = string.IsNullOrEmpty(subtitle) ? 0 : Math.Min(S(72),
                 TextRenderer.MeasureText(subtitle, subtitleFont, new Size(_innerW, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + S(4));
-            var head = new Panel { Dock = DockStyle.Top, Height = S(54) + subtitleHeight, BackColor = Theme.SURFACE, Padding = new Padding(S(20), S(10), S(20), S(8)) };
+            var head = new Panel { Dock = DockStyle.Top, Height = S(54) + subtitleHeight, BackColor = Theme.SURFACE, Padding = new Padding(margin, S(10), margin, S(8)) };
             if (subtitleHeight > 0)
                 head.Controls.Add(new Label { UseMnemonic = false, Text = subtitle, Font = subtitleFont, ForeColor = Theme.MUTED, Dock = DockStyle.Top, Height = subtitleHeight, AutoEllipsis = true });
             head.Controls.Add(new Label { UseMnemonic = false, Text = title, Font = Theme.FontHead(13f), ForeColor = Theme.TEXT, Dock = DockStyle.Top, Height = S(30), AutoEllipsis = true });
@@ -47,12 +50,13 @@ namespace DepupOfficeDesktop.Forms
             Body = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true,
-                Padding = new Padding(S(20), S(12), S(8), S(8)), BackColor = Theme.SURFACE
+                Padding = new Padding(margin, S(12), 0, S(8)), BackColor = Theme.SURFACE
             };
             _actions = new FlowLayoutPanel
             {
                 Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Padding = new Padding(S(16), S(10), S(16), S(12)), BackColor = Theme.SURFACE, WrapContents = true
+                // arah kanan-ke-kiri: Padding.Left ikut ditambahkan ke celah kanan, jadi 0 agar tombol kanan sejajar tepi isi
+                Padding = new Padding(0, S(10), margin, S(12)), BackColor = Theme.SURFACE, WrapContents = true
             };
             Theme.DarkScrollbars(Body);
             Controls.Add(Body);
@@ -110,6 +114,18 @@ namespace DepupOfficeDesktop.Forms
         public CheckBox Check(string text, bool value)
         {
             var c = new CheckBox { Text = text, Checked = value, AutoSize = true, Font = Theme.FontBody(10f), ForeColor = Theme.TEXT, MaximumSize = new Size(_innerW, 0) };
+            // CheckBox AutoSize tidak membungkus teks: kalimat panjang terpotong di tepi kanan. Bungkus ke beberapa baris.
+            int glyph = S(24);
+            var line = TextRenderer.MeasureText(text, c.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            if (line.Width + glyph > _innerW)
+            {
+                var wrapped = TextRenderer.MeasureText(text, c.Font, new Size(_innerW - glyph, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                c.AutoSize = false;
+                c.MaximumSize = Size.Empty;
+                c.Size = new Size(_innerW, wrapped.Height + S(6));
+                c.CheckAlign = ContentAlignment.TopLeft;
+                c.TextAlign = ContentAlignment.TopLeft;
+            }
             return Add(c);
         }
 
@@ -226,11 +242,11 @@ namespace DepupOfficeDesktop.Forms
             using var f = new Form
             {
                 FormBorderStyle = FormBorderStyle.FixedDialog, ControlBox = false, StartPosition = FormStartPosition.CenterParent,
-                ClientSize = new Size(S(420), S(118)), BackColor = Theme.SURFACE, ShowInTaskbar = false, Text = "DEPUP OFFICE", AutoScaleMode = AutoScaleMode.None
+                ClientSize = new Size(S(420), S(118)), BackColor = Theme.SURFACE, ShowInTaskbar = false, Text = "Depup Office", AutoScaleMode = AutoScaleMode.None
             };
             var lbl = new Label { UseMnemonic = false, Text = message, Font = Theme.FontLabel(10f), ForeColor = Theme.TEXT, Location = new Point(S(20), S(18)), Size = new Size(S(380), S(24)), AutoEllipsis = true };
             var bar = new ProgressBar { Location = new Point(S(20), S(52)), Size = new Size(S(380), S(16)), Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30 };
-            var sub = new Label { UseMnemonic = false, Text = "Diproses 100% offline di komputer ini…", Font = Theme.FontBody(8.5f), ForeColor = Theme.MUTED, Location = new Point(S(20), S(78)), Size = new Size(S(380), S(20)) };
+            var sub = new Label { UseMnemonic = false, Text = "Diproses di PC ini, tidak diunggah…", Font = Theme.FontBody(8.5f), ForeColor = Theme.MUTED, Location = new Point(S(20), S(78)), Size = new Size(S(380), S(20)) };
             f.Controls.AddRange(new Control[] { lbl, bar, sub });
             T? result = default;
             Exception? err = null;
@@ -273,21 +289,54 @@ namespace DepupOfficeDesktop.Forms
         public static bool Busy(IWin32Window owner, string message, Action<Action<int, int>> work) =>
             Busy<bool>(owner, message, p => { work(p); return true; }).ok;
 
-        public static void ShowError(IWin32Window? owner, Exception ex)
+        public static void ShowError(IWin32Window? owner, Exception ex) =>
+            Msg.Show(owner, ErrorText(ex), "Depup Office", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+        /// <summary>Pesan galat untuk pengguna: pesan aplikasi apa adanya, galat .NET diterjemahkan ke kalimat biasa.</summary>
+        internal static string ErrorText(Exception ex)
         {
             while (ex is AggregateException ae && ae.InnerException != null) ex = ae.InnerException;
-            string msg = ex switch
+            return ex switch
             {
                 PdfPasswordException => ex.Message,
                 ProtectedDocException => ex.Message,
                 LinkFetch.LinkException => ex.Message,
                 PdfException pe => "Struktur PDF tidak bisa dibaca: " + pe.Message,
+                _ when ThrownByApp(ex) => ex.Message,
                 UnauthorizedAccessException => "Akses berkas ditolak. Tutup berkas di aplikasi lain lalu coba lagi.",
-                IOException => "Berkas sedang dipakai aplikasi lain atau tidak bisa ditulis: " + ex.Message,
+                FileNotFoundException => "Berkas tidak ditemukan. Mungkin sudah dipindah, diganti namanya, atau dihapus.",
+                DirectoryNotFoundException => "Folder tidak ditemukan. Mungkin sudah dipindah atau dihapus.",
+                PathTooLongException => "Nama folder dan berkas terlalu panjang. Pindahkan berkas ke folder yang lebih pendek.",
+                EndOfStreamException => "Berkas rusak atau tidak lengkap.",
+                IOException io => IoProblem(io),
+                InvalidDataException or System.Xml.XmlException => "Berkas rusak atau isinya tidak bisa dibaca.",
                 OutOfMemoryException => "Memori tidak cukup untuk berkas sebesar ini.",
                 _ => ex.Message
             };
-            MessageBox.Show(owner, msg, "DEPUP OFFICE", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        /// <summary>
+        /// Dilempar oleh kode aplikasi sendiri (mis. "Format berkas Brankas tidak valid."): pesannya sudah ditulis untuk
+        /// pengguna, jadi jangan diganti. Pesan dari .NET berbahasa Inggris dan teknis, itu yang diterjemahkan di bawah.
+        /// </summary>
+        private static bool ThrownByApp(Exception ex) =>
+            ex.TargetSite?.Module.Assembly == System.Reflection.Assembly.GetExecutingAssembly();
+
+        /// <summary>Galat baca/tulis Windows sebagai kalimat untuk pengguna.</summary>
+        private static string IoProblem(IOException io)
+        {
+            // HRESULT_FROM_WIN32: 0x8007xxxx, xxxx = kode galat Win32
+            int win32 = (io.HResult & unchecked((int)0xFFFF0000)) == unchecked((int)0x80070000) ? io.HResult & 0xFFFF : -1;
+            return win32 switch
+            {
+                0x70 or 0x27 => "Ruang disk penuh. Kosongkan sebagian ruang, lalu coba lagi.",
+                0x20 or 0x21 => "Berkas sedang dipakai aplikasi lain. Tutup berkas itu, lalu coba lagi.",
+                0x13 => "Disk atau folder tujuan hanya bisa dibaca.",
+                0x15 => "Drive tidak siap. Periksa flashdisk atau drive jaringan.",
+                0x50 or 0xB7 => "Sudah ada berkas dengan nama yang sama. Pilih nama lain.",
+                0x35 or 0x43 or 0x40 => "Lokasi jaringan tidak bisa dijangkau. Periksa koneksi ke folder bersama.",
+                _ => "Berkas tidak bisa dibaca atau ditulis. Pastikan tidak sedang dipakai aplikasi lain, lalu coba lagi.",
+            };
         }
 
         /// <summary>Pratinjau gambar dengan tombol aksi opsional.</summary>
@@ -298,8 +347,8 @@ namespace DepupOfficeDesktop.Forms
             d.Add(pb);
             if (savedPath != null)
             {
-                d.Action("Buka Folder", false, () => ShellOpen.Reveal(savedPath), Theme.TEXT);
-                d.Action("Buka Gambar", true, () => ShellOpen.Open(savedPath));
+                d.Action("Buka folder", false, () => ShellOpen.Reveal(savedPath), Theme.TEXT);
+                d.Action("Buka gambar", true, () => ShellOpen.Open(savedPath));
             }
             d.Action("Tutup", savedPath == null, d.Close, Theme.TEXT);
             d.ShowDialog(owner);
@@ -340,9 +389,9 @@ namespace DepupOfficeDesktop.Forms
                     var m = new ContextMenuStrip();
                     m.Items.Add("Hapus dari pustaka", null, (s, e) =>
                     {
-                        if (MessageBox.Show(d, $"Pindahkan \"{Path.GetFileNameWithoutExtension(p)}\" dari pustaka ke Recycle Bin?", "Pustaka TTD", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                        if (Msg.Show(d, $"Pindahkan \"{Path.GetFileNameWithoutExtension(p)}\" dari pustaka ke Recycle Bin?", "Pustaka TTD", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                         if (!SignatureLibrary.Delete(p, d.Handle) && File.Exists(p))
-                            MessageBox.Show(d, "Tanda tangan tidak bisa dihapus. Mungkin berkasnya sedang dipakai aplikasi lain.", "Pustaka TTD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            Msg.Show(d, "Tanda tangan tidak bisa dihapus. Mungkin berkasnya sedang dipakai aplikasi lain.", "Pustaka TTD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         Refresh();
                     });
                     pb.ContextMenuStrip = m;
@@ -371,7 +420,7 @@ namespace DepupOfficeDesktop.Forms
                 if (manageOnly) { bmp.Dispose(); pad.Clear(); name.Text = ""; Theme.Toast(d, "Tersimpan di pustaka"); return; }
                 result = bmp; d.Close();
             });
-            d.Action("Dari Foto Stempel / TTD…", false, () =>
+            d.Action("Dari foto stempel / TTD…", false, () =>
             {
                 var p = PickFile(d, "Pilih foto stempel / TTD di atas kertas putih", FilterImages);
                 if (p == null) return;

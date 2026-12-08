@@ -17,7 +17,23 @@ namespace DepupOfficeDesktop.Forms
         private string _val = "";
         /// <summary>Naik setiap isi sel mana pun berubah: hasil rumus yang tersimpan dibuang (lihat SheetEditorForm.Engine).</summary>
         internal static int Generation;
-        public string ValStr { get => _val; set { if (_val != value) { _val = value ?? ""; Generation++; } } }
+        public string ValStr
+        {
+            get => _val;
+            set
+            {
+                string v = value ?? "";
+                if (_val == v) return;
+                _val = v;
+                KeptFormula = null;   // isi diganti: rumus asal berkas tidak berlaku lagi
+                Generation++;
+            }
+        }
+        /// <summary>
+        /// Rumus dari berkas .xlsx yang tidak dihitung mesin DepUp (rujukan lembar lain, fungsi yang belum ada), tanpa "=".
+        /// Sel menampilkan nilai tersimpannya (<see cref="ValStr"/>) dan rumus ini ditulis lagi apa adanya saat disimpan.
+        /// </summary>
+        public string? KeptFormula { get; set; }
         public bool IsBold { get; set; }
         public bool IsItalic { get; set; }
         public bool IsUnderline { get; set; }
@@ -33,7 +49,7 @@ namespace DepupOfficeDesktop.Forms
             BgColor = bgColor ?? Color.White;
         }
 
-        public SheetCell Clone() => new(_val, IsBold, BgColor) { IsItalic = IsItalic, IsUnderline = IsUnderline, IsStrike = IsStrike, Align = Align };
+        public SheetCell Clone() => new(_val, IsBold, BgColor) { IsItalic = IsItalic, IsUnderline = IsUnderline, IsStrike = IsStrike, Align = Align, KeptFormula = KeptFormula };
 
         public FontStyle FontStyle =>
             (IsBold ? FontStyle.Bold : 0) | (IsItalic ? FontStyle.Italic : 0) | (IsUnderline ? FontStyle.Underline : 0) | (IsStrike ? FontStyle.Strikeout : 0);
@@ -55,8 +71,9 @@ namespace DepupOfficeDesktop.Forms
     /// <summary>
     /// Porting dari SheetEditorActivity.kt:
     /// Editor Spreadsheet Excel (.xlsx & .csv) dengan dukungan Formula Bar (fx), evaluasi rumus rekursif
-    /// (mesin rumus Android: SUM, IF, VLOOKUP, SUMIF, COUNTIF, teks, tanggal, dll.), Urungkan/Ulangi, templat siap pakai,
-    /// Voice Reader, Cetak Langsung, dan ekspor .xlsx + .csv + .pdf.
+    /// (mesin rumus Android: SUM, IF, VLOOKUP, SUMIF, COUNTIF, teks, tanggal, dll.), semua lembar buku kerja (tab di bilah
+    /// bawah), Urungkan/Ulangi per lembar, templat siap pakai, Voice Reader, Cetak, serta Simpan (Ctrl+S) dan Simpan
+    /// Sebagai (.xlsx semua lembar / .csv lembar aktif).
     /// </summary>
     public class SheetEditorForm : Form
     {
@@ -67,8 +84,17 @@ namespace DepupOfficeDesktop.Forms
         private readonly string? _sourceFilePath;
         private readonly string? _templateKey;
         private string? _sourceName;
+        /// <summary>Berkas tujuan Simpan (Ctrl+S); null = buku kerja baru atau format yang tidak ditimpa (Simpan → pilih nama).</summary>
+        private string? _savePath;
+        /// <summary>Nama buku kerja baru (dari templat) sampai disimpan.</summary>
+        private string _newName = "Spreadsheet baru";
+        /// <summary>Isi berkas asal yang tidak dipertahankan editor; tidak kosong = tanya dulu sebelum menimpa berkas itu.</summary>
+        private readonly List<string> _lossy = new();
+        private bool _overwriteApproved, _csvApproved;
+        /// <summary>Pemisah kolom CSV asal (dipakai lagi saat menyimpan ke CSV); '\0' = ikut pengaturan.</summary>
+        private char _csvSeparator;
 
-        private TextBox _sheetTitleEt = null!;
+        private Label _titleLbl = null!;
         private TextBox _formulaEt = null!;
         private Label _activeCellPill = null!;
         private DataGridView _grid = null!;
@@ -107,7 +133,7 @@ namespace DepupOfficeDesktop.Forms
             _activeRow = Math.Clamp(s.Row, 0, Math.Max(0, _matrix.Count - 1));
             _activeCol = Math.Clamp(s.Col, 0, Math.Max(0, _numCols - 1));
             _typingCell = null;
-            _dirty = true;
+            MarkDirty();
             RenderGrid();
         }
 
@@ -149,8 +175,337 @@ namespace DepupOfficeDesktop.Forms
             if (_redoBtn != null) _redoBtn.Enabled = CanRedo && !_docMode;
         }
 
+        // ---------------- Lembar buku kerja (tab di bilah bawah) ----------------
+
+        /// <summary>
+        /// Satu lembar buku kerja. Isi lembar aktif hidup di _matrix/_merges/_colW (dipakai seluruh editor); lembar lain
+        /// disimpan di sini sampai dibuka lagi. Urungkan/Ulangi per lembar.
+        /// </summary>
+        private sealed class SheetPage
+        {
+            public string Name = "Lembar1";
+            public bool Hidden;
+            public List<List<SheetCell>> Matrix = new();
+            public int Cols = 4;
+            public List<CellRange> Merges = new();
+            public Dictionary<int, float> ColW = new();
+            public int Row, Col;
+            public List<Snapshot> Undo = new(), Redo = new();
+        }
+
+        private readonly List<SheetPage> _pages = new();
+        private int _activePage;
+        private FlowLayoutPanel _tabStrip = null!;
+        private readonly ToolTip _tabTips = new();
+
+        internal int SheetCount => _pages.Count;
+        internal int ActiveSheet => _activePage;
+        internal string SheetName(int i) => _pages[i].Name;
+        internal bool SheetHidden(int i) => _pages[i].Hidden;
+
+        /// <summary>Isi lembar ke-i: lembar aktif dari editor, lembar lain dari simpanannya.</summary>
+        private (List<List<SheetCell>> Matrix, int Cols, List<CellRange> Merges, Dictionary<int, float> ColW) PageView(int i) =>
+            i == _activePage ? (_matrix, _numCols, _merges, _colW) : (_pages[i].Matrix, _pages[i].Cols, _pages[i].Merges, _pages[i].ColW);
+
+        /// <summary>Simpan isi lembar aktif ke halamannya (sebelum pindah lembar).</summary>
+        private void StashActive()
+        {
+            var p = _pages[_activePage];
+            p.Matrix = new List<List<SheetCell>>(_matrix);
+            p.Cols = _numCols;
+            p.Merges = new List<CellRange>(_merges);
+            p.ColW = new Dictionary<int, float>(_colW);
+            p.Row = _activeRow; p.Col = _activeCol;
+            p.Undo = new List<Snapshot>(_undo);
+            p.Redo = new List<Snapshot>(_redo);
+        }
+
+        /// <summary>Jadikan lembar ke-i aktif: isinya pindah ke editor, simpanan halamannya dikosongkan.</summary>
+        private void LoadPage(int i)
+        {
+            var p = _pages[i];
+            _activePage = i;
+            _numCols = Math.Max(1, p.Cols);
+            _matrix.Clear(); _matrix.AddRange(p.Matrix);
+            if (_matrix.Count == 0) _matrix.Add(Enumerable.Range(0, _numCols).Select(_ => new SheetCell("")).ToList());
+            _merges.Clear(); _merges.AddRange(p.Merges);
+            _colW.Clear(); foreach (var kv in p.ColW) _colW[kv.Key] = kv.Value;
+            _activeRow = Math.Max(0, p.Row);
+            _activeCol = Math.Clamp(p.Col, 0, MaxColumns - 1);
+            _undo.Clear(); _undo.AddRange(p.Undo);
+            _redo.Clear(); _redo.AddRange(p.Redo);
+            p.Matrix = new(); p.Merges = new(); p.ColW = new(); p.Undo = new(); p.Redo = new();
+            _typingCell = null;
+            SheetCell.Generation++;   // mesin rumus: isi lain, hasil tembolok dibuang
+        }
+
+        /// <summary>Buka lembar ke-i (klik tab, Ctrl+PgUp/PgDn, daftar ≡).</summary>
+        internal void SwitchSheet(int i)
+        {
+            if (i < 0 || i >= _pages.Count || i == _activePage || !_grid.EndEdit()) return;
+            StashActive();
+            LoadPage(i);
+            AfterSheetChange(rebuildTabs: false);
+        }
+
+        private void AfterSheetChange(bool rebuildTabs)
+        {
+            _grid.ClearSelection();
+            PaintUndo();
+            RenderGrid();
+            if (rebuildTabs) RenderTabs(); else RestyleTabs();
+            UpdateSelectionStats();
+        }
+
+        /// <summary>Lembar tampak berikutnya/sebelumnya; lembar tersembunyi dilewati seperti Excel.</summary>
+        private void StepSheet(int dir)
+        {
+            for (int i = _activePage + dir; i >= 0 && i < _pages.Count; i += dir)
+                if (!_pages[i].Hidden) { SwitchSheet(i); return; }
+        }
+
+        /// <summary>Lembar kosong baru di kanan lembar aktif (Shift+F11).</summary>
+        internal void AddSheet()
+        {
+            if (!_grid.EndEdit()) return;
+            StashActive();
+            var p = new SheetPage { Name = NewSheetName(), Cols = 4 };
+            for (int r = 0; r < 8; r++) p.Matrix.Add(Enumerable.Range(0, 4).Select(_ => new SheetCell("")).ToList());
+            _pages.Insert(_activePage + 1, p);
+            LoadPage(_activePage + 1);
+            MarkDirty();
+            AfterSheetChange(rebuildTabs: true);
+        }
+
+        private string NewSheetName()
+        {
+            for (int n = _pages.Count + 1; ; n++)
+            {
+                string name = "Lembar" + n;
+                if (!_pages.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) return name;
+            }
+        }
+
+        /// <summary>Aturan nama lembar Excel; null = boleh dipakai.</summary>
+        internal string? SheetNameProblem(string name, int self)
+        {
+            if (name.Length == 0) return "Nama lembar tidak boleh kosong.";
+            if (name.Length > 31) return "Nama lembar maksimal 31 karakter.";
+            if (name.IndexOfAny(new[] { '\\', '/', '*', '?', '[', ']', ':' }) >= 0) return "Nama lembar tidak boleh berisi \\ / * ? [ ] :";
+            if (name.StartsWith('\'') || name.EndsWith('\'')) return "Nama lembar tidak boleh diawali atau diakhiri tanda petik (').";
+            if (name.Equals("History", StringComparison.OrdinalIgnoreCase)) return "Nama “History” dipakai Excel sendiri. Pilih nama lain.";
+            for (int i = 0; i < _pages.Count; i++)
+                if (i != self && _pages[i].Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return $"Sudah ada lembar bernama “{name}”.";
+            return null;
+        }
+
+        private void RenameSheet(int i)
+        {
+            if (i < 0 || i >= _pages.Count) return;
+            string value = _pages[i].Name;
+            while (true)
+            {
+                string? name = Ui.AskText(this, "Ganti nama lembar", "Nama lembar (maks. 31 karakter)", value: value)?.Trim();
+                if (name == null || name == _pages[i].Name) return;
+                if (SheetNameProblem(name, i) is { } problem)
+                {
+                    Msg.Show(this, problem, "Ganti nama lembar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    value = name;
+                    continue;
+                }
+                RenameSheet(i, name);
+                return;
+            }
+        }
+
+        /// <summary>Ganti nama lembar; rumus asal Excel yang merujuknya (Lama!A1) ikut diperbarui seperti di Excel.</summary>
+        internal void RenameSheet(int i, string name)
+        {
+            string old = _pages[i].Name;
+            _pages[i].Name = name;
+            ForEachKeptFormula(kf => FormulaRefs.RenameSheet(kf, old, name));
+            MarkDirty();
+            RenderTabs();
+            RefreshDocIfShown();
+        }
+
+        private void ForEachKeptFormula(Func<string, string> change)
+        {
+            for (int i = 0; i < _pages.Count; i++)
+                foreach (var row in PageView(i).Matrix)
+                    foreach (var cell in row)
+                        if (cell.KeptFormula is { } kf && kf.Contains('!')) cell.KeptFormula = change(kf);
+        }
+
+        private int NearestVisible(int from)
+        {
+            for (int d = 0; d < _pages.Count; d++)
+            {
+                if (from + d < _pages.Count && !_pages[from + d].Hidden) return from + d;
+                if (from - d >= 0 && !_pages[from - d].Hidden) return from - d;
+            }
+            return Math.Clamp(from, 0, _pages.Count - 1);
+        }
+
+        /// <summary>Hapus lembar (tidak bisa diurungkan, seperti Excel); rujukan rumus ke lembar itu menjadi #REF!.</summary>
+        internal void DeleteSheet(int i, bool ask = true)
+        {
+            if (i < 0 || i >= _pages.Count) return;
+            if (_pages.Count == 1) { Theme.Toast(this, "Buku kerja perlu minimal satu lembar"); return; }
+            if (!_pages[i].Hidden && _pages.Count(p => !p.Hidden) == 1) { Theme.Toast(this, "Minimal satu lembar harus tampak"); return; }
+            if (ask && Msg.Show(this, $"Hapus lembar “{_pages[i].Name}”?\n\nIsinya tidak bisa dikembalikan dengan Urungkan.", "Hapus lembar",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (!_grid.EndEdit()) return;
+            string name = _pages[i].Name;
+            StashActive();
+            _pages.RemoveAt(i);
+            int next = _activePage > i ? _activePage - 1 : Math.Min(_activePage, _pages.Count - 1);
+            if (_pages[next].Hidden) next = NearestVisible(next);
+            _activePage = next;   // halaman yang dibuka sudah tersimpan: LoadPage memuatnya kembali
+            LoadPage(next);
+            ForEachKeptFormula(kf => FormulaRefs.DropSheet(kf, name));
+            MarkDirty();
+            AfterSheetChange(rebuildTabs: true);
+        }
+
+        internal void MoveSheet(int i, int dir)
+        {
+            int j = i + dir;
+            if (i < 0 || i >= _pages.Count || j < 0 || j >= _pages.Count) return;
+            (_pages[i], _pages[j]) = (_pages[j], _pages[i]);
+            if (_activePage == i) _activePage = j; else if (_activePage == j) _activePage = i;
+            MarkDirty();
+            RenderTabs();
+        }
+
+        internal void ToggleSheetHidden(int i)
+        {
+            if (i < 0 || i >= _pages.Count) return;
+            var p = _pages[i];
+            if (!p.Hidden && _pages.Count(x => !x.Hidden) == 1) { Theme.Toast(this, "Minimal satu lembar harus tampak"); return; }
+            p.Hidden = !p.Hidden;
+            MarkDirty();
+            if (p.Hidden && i == _activePage && NearestVisible(i) is int next && next != i)
+            {
+                StashActive();
+                LoadPage(next);
+                AfterSheetChange(rebuildTabs: true);
+                return;
+            }
+            RenderTabs();
+        }
+
+        /// <summary>Bangun ulang tab lembar: + (lembar baru), ≡ (daftar semua lembar), lalu satu tab per lembar.</summary>
+        private void RenderTabs()
+        {
+            if (_tabStrip == null) return;
+            _tabStrip.SuspendLayout();
+            var old = _tabStrip.Controls.Cast<Control>().ToList();
+            _tabStrip.Controls.Clear();
+            foreach (var c in old) c.Dispose();
+            _tabStrip.Controls.Add(TabButton("+", "Lembar baru (Shift+F11)", _ => AddSheet()));
+            if (_pages.Count > 1) _tabStrip.Controls.Add(TabButton("≡", "Semua lembar (Ctrl+PgUp / Ctrl+PgDn untuk berpindah)", ShowSheetList));
+            for (int i = 0; i < _pages.Count; i++)
+            {
+                int idx = i;
+                var tab = new Label
+                {
+                    AutoSize = false, AutoEllipsis = true, UseMnemonic = false, TextAlign = ContentAlignment.MiddleCenter,
+                    BackColor = Theme.SURFACE, Margin = Padding.Empty, Cursor = Cursors.Hand, Tag = idx, AccessibleRole = AccessibleRole.PageTab
+                };
+                tab.Paint += (s, e) =>
+                {
+                    if (idx != _activePage) return;
+                    using var b = new SolidBrush(Theme.TEAL);
+                    e.Graphics.FillRectangle(b, Theme.S(8), tab.Height - Theme.S(3), tab.Width - Theme.S(16), Theme.S(3));
+                };
+                tab.MouseUp += (s, e) =>
+                {
+                    if (e.Button == MouseButtons.Right) ShowSheetMenu(idx, tab, e.Location);
+                    else if (e.Button == MouseButtons.Left) SwitchSheet(idx);
+                };
+                tab.DoubleClick += (s, e) => BeginInvoke(new Action(() => RenameSheet(idx)));
+                _tabStrip.Controls.Add(tab);
+            }
+            RestyleTabs();
+            _tabStrip.ResumeLayout(true);
+        }
+
+        /// <summary>Tab mengikuti lembar aktif tanpa dibangun ulang (klik dua kali tetap mengenai tab yang sama).</summary>
+        private void RestyleTabs()
+        {
+            if (_tabStrip == null) return;
+            foreach (Control c in _tabStrip.Controls)
+            {
+                if (c is not Label { Tag: int i } tab || i >= _pages.Count) continue;
+                var p = _pages[i];
+                bool active = i == _activePage;
+                tab.Text = p.Hidden ? p.Name + " (tersembunyi)" : p.Name;
+                tab.Font = Theme.FontLabel(9.5f, active ? FontStyle.Bold : p.Hidden ? FontStyle.Italic : FontStyle.Regular);
+                tab.ForeColor = active ? Theme.OnDark(Theme.TEAL) : Theme.MUTED;
+                tab.AccessibleName = "Lembar " + p.Name + (active ? ", aktif" : "") + (p.Hidden ? ", tersembunyi" : "");
+                tab.Size = new Size(Math.Min(Theme.S(170), TextRenderer.MeasureText(tab.Text, tab.Font).Width + Theme.S(28)), Theme.S(32));
+                _tabTips.SetToolTip(tab, p.Name + " · klik kanan: menu lembar · klik dua kali: ganti nama");
+                tab.Invalidate();
+            }
+        }
+
+        private Label TabButton(string glyph, string tip, Action<Control> click)
+        {
+            var b = new Label
+            {
+                Text = glyph, AutoSize = false, Size = new Size(Theme.S(30), Theme.S(32)), TextAlign = ContentAlignment.MiddleCenter,
+                Font = Theme.FontLabel(12f, FontStyle.Bold), ForeColor = Theme.MUTED, BackColor = Theme.SURFACE, Margin = Padding.Empty,
+                Cursor = Cursors.Hand, UseMnemonic = false, AccessibleRole = AccessibleRole.PushButton, AccessibleName = tip
+            };
+            b.MouseEnter += (s, e) => b.ForeColor = Theme.OnDark(Theme.TEAL);
+            b.MouseLeave += (s, e) => b.ForeColor = Theme.MUTED;
+            b.MouseUp += (s, e) => { if (e.Button == MouseButtons.Left) BeginInvoke(new Action(() => click(b))); };
+            _tabTips.SetToolTip(b, tip);
+            return b;
+        }
+
+        private static string MenuText(string s) => s.Replace("&", "&&");
+
+        private void ShowSheetList(Control anchor)
+        {
+            var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
+            for (int i = 0; i < _pages.Count; i++)
+            {
+                int idx = i;
+                var item = new ToolStripMenuItem(MenuText(_pages[i].Name + (_pages[i].Hidden ? " (tersembunyi)" : ""))) { Checked = i == _activePage };
+                item.Click += (s, e) => SwitchSheet(idx);
+                m.Items.Add(item);
+            }
+            m.Closed += (s, e) => BeginInvoke(new Action(m.Dispose));
+            m.Show(anchor, new Point(0, -m.PreferredSize.Height));
+        }
+
+        private void ShowSheetMenu(int i, Control tab, Point at)
+        {
+            if (i >= _pages.Count) return;
+            var p = _pages[i];
+            var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
+            m.Items.Add("Ganti nama…", null, (s, e) => RenameSheet(i));
+            m.Items.Add("Lembar baru\tShift+F11", null, (s, e) => { SwitchSheet(i); AddSheet(); });
+            m.Items.Add("Hapus lembar…", null, (s, e) => DeleteSheet(i)).Enabled = _pages.Count > 1;
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Pindah ke kiri", null, (s, e) => MoveSheet(i, -1)).Enabled = i > 0;
+            m.Items.Add("Pindah ke kanan", null, (s, e) => MoveSheet(i, +1)).Enabled = i < _pages.Count - 1;
+            m.Items.Add(p.Hidden ? "Tampilkan lembar" : "Sembunyikan lembar", null, (s, e) => ToggleSheetHidden(i)).Enabled =
+                p.Hidden || _pages.Count(x => !x.Hidden) > 1;
+            m.Closed += (s, e) => BeginInvoke(new Action(m.Dispose));
+            m.Show(tab, at);
+        }
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            // simpan & pindah lembar berlaku juga saat menyunting sel (isian dikunci dulu) dan di Mode Dokumen
+            if (keyData == (Keys.Control | Keys.S)) { Save(); return true; }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.S)) { SaveAs(); return true; }
+            if (keyData == (Keys.Control | Keys.PageDown)) { StepSheet(+1); return true; }
+            if (keyData == (Keys.Control | Keys.PageUp)) { StepSheet(-1); return true; }
+            if (keyData == (Keys.Shift | Keys.F11)) { AddSheet(); return true; }
             // di dalam kotak teks (bilah rumus / sel yang sedang disunting) Ctrl+Z tetap urungkan ketikan bawaan
             if (_docMode && keyData == Keys.Escape) { SetDocMode(false); return true; }
             if (_docMode && keyData is (Keys.Control | Keys.Z) or (Keys.Control | Keys.Y) or (Keys.Control | Keys.Shift | Keys.Z)) return true;
@@ -178,7 +533,7 @@ namespace DepupOfficeDesktop.Forms
         private string _currentCurrency;
         private readonly CultureInfo _idCulture = new("id-ID");
 
-        public SheetEditorForm(string? filePath = null, string? templateKey = null)
+        public SheetEditorForm(string? filePath = null, string? templateKey = null, Recovery.Entry? recovered = null)
         {
             _sourceFilePath = filePath;
             _templateKey = templateKey;
@@ -186,61 +541,125 @@ namespace DepupOfficeDesktop.Forms
             _currentGridlines = AppStorage.Config.SheetShowGridlines;
             _currentCurrency = AppStorage.Config.SheetCurrencySymbol;
 
-            string initialTitle = LoadInitialMatrix();
+            LoadInitialMatrix();
+            // buku kerja hasil pemulihan: isi dari salinan sementara, tujuan Simpan dan peringatan menimpa dari berkas asli
+            if (recovered != null)
+            {
+                _recovered = recovered;
+                _sourceFilePath = recovered.OriginalPath;
+                string? original = AutoRecover.UsableOriginal(recovered);
+                _savePath = original != null && CanSaveInPlace(original) ? original : null;
+                if (recovered.OriginalPath == null) _newName = AppStorage.BaseName(recovered.DisplayName);
+                _lossy.Clear();
+                _lossy.AddRange(recovered.Lossy);
+                if (recovered.CsvSeparator is { Length: 1 } sep) _csvSeparator = sep[0];
+                _dirty = true;
+            }
 
-            Text = "Editor Spreadsheet Excel — Depup Office Desktop";
+            Text = "Editor Spreadsheet — " + Theme.AppName;
             Theme.SetDpi(DeviceDpi);   // seperti editor Word/Presentasi: ukuran jendela ikut skala layar (dulu 1020×720 px mentah)
             Size = new Size(Theme.S(1180), Theme.S(820));
             MinimumSize = new Size(Theme.S(780), Theme.S(520));
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Theme.BG;
 
-            BuildUi(initialTitle);
+            BuildUi();
             SyncFormulaBar();
             RenderGrid();
+            _recover = new AutoRecover(this, "xlsx", () => _dirty,
+                p => XlsxWriter.WriteBook(p, Enumerable.Range(0, _pages.Count).Select(ExportPage).ToList(), _activePage),
+                e =>
+                {
+                    e.OriginalPath = _savePath ?? _sourceFilePath;
+                    e.DisplayName = DocName;
+                    e.Lossy = _lossy.ToList();
+                    e.CsvSeparator = _csvSeparator == '\0' ? null : _csvSeparator.ToString();
+                }, recovered);
         }
 
-        private string LoadInitialMatrix()
+        private AutoRecover? _recover;
+        private Recovery.Entry? _recovered;
+        private NoticeBar? _recoveredNotice;
+
+        private void LoadInitialMatrix()
         {
             if (!string.IsNullOrWhiteSpace(_sourceFilePath) && File.Exists(_sourceFilePath))
             {
                 _sourceName = AppStorage.BaseName(Path.GetFileName(_sourceFilePath));
                 string ext = Path.GetExtension(_sourceFilePath).ToLowerInvariant();
-                var sheet = (ext == ".csv" || ext == ".txt")
-                    ? OfficeReader.ReadCsv(_sourceFilePath)
-                    : OfficeReader.ReadXlsx(_sourceFilePath, preserveFormulas: true);
-
-                if (sheet == null) throw new InvalidDataException("Spreadsheet tidak dapat dibaca.");
-                FillMatrix(sheet.Rows, sheet.BoldRows);
-                foreach (var ((sr, sc), st) in sheet.Styles)
-                    if (sr < _matrix.Count && sc < _matrix[sr].Count) _matrix[sr][sc].ApplyStyle(st);
-                _merges.AddRange(sheet.Merges);
-                foreach (var kv in sheet.ColW)
-                    if (Math.Abs(kv.Value - SheetUnits.DEFAULT_COL_W) >= 0.5f) _colW[kv.Key] = kv.Value;   // ≈ bawaan (8,43 karakter dibulatkan) = bawaan
-                foreach (var m in sheet.Merges) if (m.Right + 1 > _numCols) _numCols = Math.Min(MaxColumns, m.Right + 1);
-                foreach (var row in _matrix) while (row.Count < _numCols) row.Add(new SheetCell(""));
-                return string.IsNullOrWhiteSpace(sheet.Name) ? (_sourceName ?? "Spreadsheet") : sheet.Name;
+                List<OfficeReader.Sheet> sheets;
+                if (ext is ".csv" or ".txt")
+                {
+                    var csv = OfficeReader.ReadCsv(_sourceFilePath);
+                    _csvSeparator = csv.CsvSeparator;
+                    sheets = new() { csv with { Name = Path.GetFileNameWithoutExtension(_sourceFilePath) } };
+                }
+                else
+                {
+                    // semua lembar dalam urutan tab Excel; isi yang tidak dipertahankan dicatat untuk peringatan simpan
+                    var book = OfficeReader.ReadXlsxBook(_sourceFilePath) ?? throw new InvalidDataException("Spreadsheet tidak dapat dibaca.");
+                    if (book.Sheets.Count == 0)
+                        throw new InvalidDataException(book.Skipped.Count > 0 ? "Rentang spreadsheet terlalu besar untuk dibuka di editor." : "Spreadsheet tidak dapat dibaca.");
+                    sheets = book.Sheets;
+                    if (book.Skipped.Count > 0) _lossy.Add("lembar yang tidak bisa dibuka di editor: " + string.Join(", ", book.Skipped));
+                    _lossy.AddRange(book.Unsupported);
+                }
+                foreach (var sheet in sheets)
+                {
+                    LoadSheet(sheet, csv: _csvSeparator != '\0');
+                    _pages.Add(new SheetPage { Name = sheet.Name, Hidden = sheet.Hidden });
+                    _activePage = _pages.Count - 1;
+                    StashActive();
+                }
+                LoadPage(Math.Max(0, _pages.FindIndex(p => !p.Hidden)));
+                // .xlsm/.xltx/.xls tidak pernah ditimpa dengan .xlsx biasa: Simpan → Simpan Sebagai
+                _savePath = CanSaveInPlace(_sourceFilePath) ? _sourceFilePath : null;
+                return;
             }
 
+            _pages.Add(new SheetPage { Name = "Lembar1" });
+            _activePage = 0;
             switch (_templateKey)
             {
                 case TEMPLATE_INVOICE:
                     LoadInvoiceTemplate();
-                    return "Invoice_Kuintansi";
+                    _newName = "Invoice_Kuitansi";
+                    return;
                 case TEMPLATE_PRESENSI:
                     LoadPresensiTemplate();
-                    return "Presensi_Daftar_Hadir";
+                    _newName = "Presensi_Daftar_Hadir";
+                    return;
                 case TEMPLATE_BLANK:
                     ResetLayout();
                     _matrix.Clear();
                     _numCols = 4;
                     for (int r = 0; r < 8; r++)
                         _matrix.Add(Enumerable.Range(0, _numCols).Select(_ => new SheetCell("")).ToList());
-                    return "Spreadsheet_Baru";
+                    _newName = "Spreadsheet_Baru";
+                    return;
             }
 
             SeedDefaultMatrix();
-            return "Laporan_Keuangan_Depup";
+            _newName = "Laporan_Keuangan_Depup";
+        }
+
+        /// <summary>
+        /// Isi satu lembar berkas ke editor: nilai, gaya, gabungan, lebar kolom, dan rumus asal yang dipertahankan.
+        /// Baris pertama .xlsx tanpa gaya tidak lagi ditebalkan (itu mengubah berkas saat disimpan); CSV tetap.
+        /// </summary>
+        private void LoadSheet(OfficeReader.Sheet sheet, bool csv)
+        {
+            FillMatrix(sheet.Rows, csv ? sheet.BoldRows : new HashSet<int>());
+            foreach (var ((sr, sc), st) in sheet.Styles)
+                if (sr < _matrix.Count && sc < _matrix[sr].Count) _matrix[sr][sc].ApplyStyle(st);
+            _merges.AddRange(sheet.Merges);
+            foreach (var kv in sheet.ColW)
+                if (Math.Abs(kv.Value - SheetUnits.DEFAULT_COL_W) >= 0.5f) _colW[kv.Key] = kv.Value;   // ≈ bawaan (8,43 karakter dibulatkan) = bawaan
+            foreach (var m in sheet.Merges) if (m.Right + 1 > _numCols) _numCols = Math.Min(MaxColumns, m.Right + 1);
+            foreach (var row in _matrix) while (row.Count < _numCols) row.Add(new SheetCell(""));
+            foreach (var ((kr, kc), f) in sheet.KeptFormulas)
+                if (kr < _matrix.Count && kc < _matrix[kr].Count) _matrix[kr][kc].KeptFormula = f;
+            _activeRow = _activeCol = 0;
         }
 
         /// <summary>Lembar baru/templat: tanpa sel gabungan, lebar kolom bawaan.</summary>
@@ -304,8 +723,9 @@ namespace DepupOfficeDesktop.Forms
             _matrix.Clear();
             _numCols = 4;
             _matrix.Add(new List<SheetCell> { new("No Invoice", true, Theme.SHEET_HEAD), new("Klien", true, Theme.SHEET_HEAD), new("Jatuh Tempo", true, Theme.SHEET_HEAD), new("Total Tagihan", true, Theme.SHEET_HEAD) });
-            _matrix.Add(new List<SheetCell> { new("INV-001"), new("PT Depup Tech"), new("28 Okt 2026"), new("15000000") });
-            _matrix.Add(new List<SheetCell> { new("INV-002"), new("CV Jaya Abadi"), new("30 Okt 2026"), new("8500000") });
+            // angka ditulis dengan pemisah ribuan seperti hasil rumus (23.500.000), jadi satu kolom tampil seragam
+            _matrix.Add(new List<SheetCell> { new("INV-001"), new("PT Depup Tech"), new("28 Okt 2026"), new("15.000.000") });
+            _matrix.Add(new List<SheetCell> { new("INV-002"), new("CV Jaya Abadi"), new("30 Okt 2026"), new("8.500.000") });
             _matrix.Add(new List<SheetCell> { new("TOTAL", true, Theme.SHEET_TOTAL), new("", false, Theme.SHEET_TOTAL), new("", false, Theme.SHEET_TOTAL), new("=SUM(D2:D3)", true, Theme.SHEET_TOTAL) });
         }
 
@@ -321,27 +741,19 @@ namespace DepupOfficeDesktop.Forms
             _matrix.Add(new List<SheetCell> { new("Andi Wijaya"), new("22"), new("0"), new("Lengkap") });
         }
 
-        private void BuildUi(string initialTitle)
+        private void BuildUi()
         {
-            // Bilah judul gaya Excel: Kembali · X · Urungkan/Ulangi · nama lembar (bisa diketik) · Cetak · Ekspor
-            _sheetTitleEt = new TextBox
-            {
-                Text = initialTitle,
-                Font = Theme.FontHead(12f),
-                ForeColor = Theme.TEXT,
-                BackColor = Theme.BG,
-                BorderStyle = BorderStyle.None,
-                AccessibleName = "Nama lembar kerja",
-                PlaceholderText = "Nama Spreadsheet Excel"
-            };
-            _sheetTitleEt.TextChanged += (s, e) => _dirty = true;
-            var topBar = new OfficeHeader(OfficeApp.Excel, _sheetTitleEt, () => { if (_docMode) SetDocMode(false); else Close(); });
+            // Bilah judul seperti editor Word/Presentasi: Kembali · X · Simpan/Urungkan/Ulangi · nama berkas (● = belum disimpan) · Cetak · Simpan
+            _titleLbl = new Label { AutoSize = true, Font = Theme.FontHead(12f), ForeColor = Theme.TEXT, UseMnemonic = false, AccessibleName = "Nama buku kerja" };
+            var topBar = new OfficeHeader(OfficeApp.Excel, _titleLbl, () => { if (_docMode) SetDocMode(false); else Close(); });
+            topBar.AddQuick("save", "Simpan (Ctrl+S)", () => Save());
             _undoBtn = topBar.AddQuick("undo", "Urungkan (Ctrl+Z)", Undo);
             _redoBtn = topBar.AddQuick("redo", "Ulangi (Ctrl+Y)", Redo);
             topBar.AddQuick("more", "Opsi lain", () => ShowMoreMenu(_redoBtn!));
             topBar.AddAction("Cetak", "Cetak spreadsheet", false, PrintSheet);
-            var btnExport = topBar.AddAction("Ekspor", "Ekspor lembar kerja (.xlsx / .csv / PDF)", true, () => SaveSpreadsheet());
-            btnExport.AccessibleName = "Ekspor lembar kerja";
+            var btnSave = topBar.AddAction("Simpan", "Simpan buku kerja (Ctrl+S)", true, () => Save());
+            btnSave.AccessibleName = "Simpan buku kerja";
+            UpdateTitle();
             PaintUndo();
 
             // Bilah rumus: kapsul bergaris tepi (cincin hijau saat fokus) berisi nama sel, fx, isian
@@ -402,7 +814,7 @@ namespace DepupOfficeDesktop.Forms
                 if (_typingCell != (_activeRow, _activeCol)) { PushUndo(); _typingCell = (_activeRow, _activeCol); }
                 EnsureCell(_activeRow, _activeCol);
                 _matrix[_activeRow][_activeCol].ValStr = _formulaEt.Text;
-                _dirty = true;
+                MarkDirty();
                 _grid.Invalidate();
             };
             formulaBar.Controls.Add(cap);
@@ -489,7 +901,7 @@ namespace DepupOfficeDesktop.Forms
                 if (Math.Abs(dp - ColDp(c)) < 0.5f) return;
                 PushUndo();                       // keadaan sebelum seret (model belum berubah)
                 SetColDp(c, dp);
-                _dirty = true;
+                MarkDirty();
                 _grid.Invalidate();
             };
             _grid.ColumnDividerDoubleClick += (s, e) =>
@@ -499,7 +911,7 @@ namespace DepupOfficeDesktop.Forms
                 if (e.ColumnIndex < 0) return;
                 PushUndo();
                 SetColDp(e.ColumnIndex, FitColumnDp(e.ColumnIndex));
-                _dirty = true;
+                MarkDirty();
                 RenderGrid();
             };
             _grid.CellEnter += (s, e) =>
@@ -526,18 +938,18 @@ namespace DepupOfficeDesktop.Forms
                 if (_updatingUi) return;
                 string pushed = e.Value?.ToString() ?? "";
                 bool exists = e.RowIndex < _matrix.Count && e.ColumnIndex < _matrix[e.RowIndex].Count;
-                if ((exists ? _matrix[e.RowIndex][e.ColumnIndex].ValStr : "") == pushed) return;   // tidak berubah: lembar tidak diperluas
+                if ((exists ? EditText(_matrix[e.RowIndex][e.ColumnIndex]) : "") == pushed) return;   // tidak berubah: lembar tidak diperluas, rumus asal tetap
                 PushUndo(); _typingCell = null;
                 EnsureCell(e.RowIndex, e.ColumnIndex);
                 _matrix[e.RowIndex][e.ColumnIndex].ValStr = pushed;
-                _dirty = true;
+                MarkDirty();
             };
             _grid.CellEndEdit += (s, e) => { SyncFormulaBar(); _grid.Invalidate(); };
             _grid.EditingControlShowing += (s, e) =>
             {
                 if (e.Control is TextBox editor && _grid.CurrentCell is { } cell)
                 {
-                    editor.Text = cell.RowIndex < _matrix.Count && cell.ColumnIndex < _matrix[cell.RowIndex].Count ? _matrix[cell.RowIndex][cell.ColumnIndex].ValStr : "";
+                    editor.Text = cell.RowIndex < _matrix.Count && cell.ColumnIndex < _matrix[cell.RowIndex].Count ? EditText(_matrix[cell.RowIndex][cell.ColumnIndex]) : "";
                     editor.SelectAll();
                 }
             };
@@ -558,14 +970,14 @@ namespace DepupOfficeDesktop.Forms
             bottomBar.Paint += (s, e) => { using var lp = new Pen(Theme.LINE); e.Graphics.DrawLine(lp, 0, 0, bottomBar.Width, 0); };
             _modeSeg = new Segmented
             {
-                Items = new[] { "Sheet", "Dokumen" },
+                Items = new[] { "Lembar", "Dokumen" },
                 Dock = DockStyle.Right,
                 Width = Theme.S(176),
                 TrackColor = Theme.SURFACE2,
                 ThumbColor = Theme.TEAL,
                 ThumbTextColor = Theme.ON_TEAL,
                 Font = Theme.FontLabel(9.5f, FontStyle.Bold),
-                AccessibleName = "Mode tampilan: Sheet atau Dokumen (pratinjau Word)"
+                AccessibleName = "Mode tampilan: Lembar atau Dokumen (pratinjau Word)"
             };
             int segText = _modeSeg.Items.Max(t => TextRenderer.MeasureText(t, _modeSeg.Font).Width);
             _modeSeg.Width = (segText + Theme.S(28)) * 2 + Theme.S(8);
@@ -580,22 +992,12 @@ namespace DepupOfficeDesktop.Forms
                 TextAlign = ContentAlignment.MiddleLeft,
                 AutoEllipsis = true
             };
-            // tab lembar seperti Excel (satu lembar per berkas)
-            var sheetTab = new Label
+            // tab lembar seperti Excel: + lembar baru, ≡ daftar lembar, satu tab per lembar (klik kanan = menu lembar)
+            _tabStrip = new FlowLayoutPanel
             {
-                Dock = DockStyle.Left,
-                Text = "Lembar1",
-                Font = Theme.FontLabel(9.5f, FontStyle.Bold),
-                ForeColor = Theme.OnDark(Theme.TEAL),
-                BackColor = Theme.SURFACE,
-                TextAlign = ContentAlignment.MiddleCenter,
-                AccessibleName = "Lembar aktif"
-            };
-            sheetTab.Width = TextRenderer.MeasureText(sheetTab.Text, sheetTab.Font).Width + Theme.S(28);
-            sheetTab.Paint += (s, e) =>
-            {
-                using var b = new SolidBrush(Theme.TEAL);
-                e.Graphics.FillRectangle(b, Theme.S(8), sheetTab.Height - Theme.S(3), sheetTab.Width - Theme.S(16), Theme.S(3));
+                Dock = DockStyle.Left, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false,
+                BackColor = Theme.SURFACE, Padding = Padding.Empty, Margin = Padding.Empty,
+                AccessibleName = "Lembar kerja", AccessibleRole = AccessibleRole.PageTabList
             };
             var tabGap = new Panel { Dock = DockStyle.Left, Width = Theme.S(16), BackColor = Theme.SURFACE };
             _modeHint.TextAlign = ContentAlignment.MiddleRight;
@@ -603,8 +1005,12 @@ namespace DepupOfficeDesktop.Forms
             _modeHint.Text = "Siap";
             bottomBar.Controls.Add(_modeHint);
             bottomBar.Controls.Add(tabGap);
-            bottomBar.Controls.Add(sheetTab);
+            bottomBar.Controls.Add(_tabStrip);
             bottomBar.Controls.Add(_modeSeg);
+            // tab yang tidak muat terpotong (tidak menimpa Sheet/Dokumen); semua lembar tetap ada di daftar ≡
+            bottomBar.Resize += (s, e) => _tabStrip.MaximumSize =
+                new Size(Math.Max(Theme.S(160), bottomBar.ClientSize.Width - bottomBar.Padding.Horizontal - _modeSeg.Width - Theme.S(200)), 0);
+            RenderTabs();
 
             _formulaBarV = formulaBar;
             _toolBarV = gridToolBar;
@@ -614,8 +1020,29 @@ namespace DepupOfficeDesktop.Forms
             Controls.Add(_docView);
             Controls.Add(bottomBar);
             Controls.Add(formulaBar);
+            // isi berkas yang belum bisa disunting: beri tahu sejak dibuka, bukan baru saat menyimpan
+            if (_lossy.Count > 0)
+            {
+                _notice = new NoticeBar(LossyNotice());
+                Controls.Add(_notice);
+            }
+            if (_recovered != null)
+            {
+                _recoveredNotice = AutoRecover.RecoveredNotice(_recovered, _savePath);
+                Controls.Add(_recoveredNotice);
+            }
             Controls.Add(gridToolBar);
             Controls.Add(topBar);
+        }
+
+        private NoticeBar? _notice;
+
+        private string LossyNotice()
+        {
+            var shown = _lossy.Take(3).ToList();
+            string list = string.Join(", ", shown) + (_lossy.Count > 3 ? $", dan {_lossy.Count - 3} hal lain" : "");
+            return $"Buku kerja ini berisi hal yang belum bisa disunting di sini: {list}. Hal itu hilang bila berkas asli ditimpa; " +
+                   "Anda akan ditanya dulu sebelum menyimpan, dan bisa memilih menyimpan salinan.";
         }
 
         // ================= MODE DOKUMEN =================
@@ -631,7 +1058,13 @@ namespace DepupOfficeDesktop.Forms
         internal bool DocMode => _docMode;
         internal SheetDocView DocView => _docView;
 
-        private string SheetTitle() => string.IsNullOrWhiteSpace(_sheetTitleEt.Text) ? "Spreadsheet" : _sheetTitleEt.Text.Trim();
+        /// <summary>Judul cetak / Mode Dokumen / Bacakan: nama buku kerja, ditambah nama lembar bila lebih dari satu.</summary>
+        private string SheetTitle()
+        {
+            string doc = Path.GetFileNameWithoutExtension(DocName);
+            if (string.IsNullOrWhiteSpace(doc)) doc = "Spreadsheet";
+            return _pages.Count > 1 ? $"{doc} – {_pages[_activePage].Name}" : doc;
+        }
 
         /// <summary>Sidik isi yang tampak di halaman: nilai, gaya, jumlah kolom, judul, garis kisi.</summary>
         private long DocFingerprint()
@@ -697,7 +1130,7 @@ namespace DepupOfficeDesktop.Forms
             if (!_docMode) return;
             var doc = CurrentDoc();
             if (!ReferenceEquals(_docView.Doc, doc)) _docView.Doc = doc; else _docView.Invalidate();
-            _modeHint.Text = $"{doc.Count} halaman A4 · Ctrl+roda untuk memperbesar · Esc kembali ke Sheet";
+            _modeHint.Text = $"{doc.Count} halaman A4 · Ctrl+roda untuk memperbesar · Esc kembali ke lembar";
         }
 
         /// <summary>
@@ -732,7 +1165,7 @@ namespace DepupOfficeDesktop.Forms
                 _docView.Visible = true;
                 ResumeLayout(true);
                 _docView.Focus();
-                _modeHint.Text = $"{doc.Count} halaman A4 · Ctrl+roda untuk memperbesar · Esc kembali ke Sheet";
+                _modeHint.Text = $"{doc.Count} halaman A4 · Ctrl+roda untuk memperbesar · Esc kembali ke lembar";
             }
             else
             {
@@ -752,7 +1185,10 @@ namespace DepupOfficeDesktop.Forms
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            _recover?.Closed();
+            _recover?.Dispose();
             _ribbonTips.Dispose();
+            _tabTips.Dispose();
             if (_docView != null) _docView.Doc = null;
             _docCache?.Doc.Dispose();
             _docCache = null;
@@ -818,7 +1254,7 @@ namespace DepupOfficeDesktop.Forms
         private void SyncFormulaBar()
         {
             _updatingUi = true;
-            _formulaEt.Text = _activeRow < _matrix.Count && _activeCol < _matrix[_activeRow].Count ? _matrix[_activeRow][_activeCol].ValStr : "";
+            _formulaEt.Text = _activeRow < _matrix.Count && _activeCol < _matrix[_activeRow].Count ? EditText(_matrix[_activeRow][_activeCol]) : "";
             _activeCellPill.Text = $"{XlsxWriter.ColumnName(_activeCol)}{_activeRow + 1}";
             _updatingUi = false;
             RefreshRibbon();
@@ -884,7 +1320,7 @@ namespace DepupOfficeDesktop.Forms
                         .Large(Tool("row_del", "Hapus", "Hapus baris atau kolom terakhir", () => ShowDeleteMenu(), OfficeButtonKind.Large, menu: true))
                         .Large(Tool("col_width", "Format", "Lebar kolom, pas otomatis, tampilkan kolom", () => ShowFormatMenu(), OfficeButtonKind.Large, menu: true));
                     var edit = page.Group("Pengeditan");
-                    if (AppStorage.Config.SheetAutoSum) edit.Large(Tool("sum", "AutoSum", "Jumlah otomatis: SUM angka di atas sel aktif", AutoSumActive, OfficeButtonKind.Large));
+                    if (AppStorage.Config.SheetAutoSum) edit.Large(Tool("sum", "Jumlah\notomatis", "Jumlah otomatis: SUM angka di atas sel aktif", AutoSumActive, OfficeButtonKind.Large));
                     edit.Large(Tool("trash", "Bersihkan", "Hapus isi sel terpilih (Delete)", ClearContentsSelection, OfficeButtonKind.Large));
                     break;
                 case 1:   // Sisipkan
@@ -903,7 +1339,7 @@ namespace DepupOfficeDesktop.Forms
                     break;
                 case 2:   // Rumus
                     page.Group("Pustaka Fungsi")
-                        .Large(Tool("sum", "AutoSum", "Jumlah otomatis: SUM angka di atas sel aktif", AutoSumActive, OfficeButtonKind.Large))
+                        .Large(Tool("sum", "Jumlah\notomatis", "Jumlah otomatis: SUM angka di atas sel aktif", AutoSumActive, OfficeButtonKind.Large))
                         .Large(Tool("fx", "Sisipkan\nFungsi", "Sisipkan fungsi ke sel aktif", () => ShowFunctionMenu(FunctionGroups.SelectMany(g => g.Fns).ToArray()), OfficeButtonKind.Large, menu: true))
                         .Stack(FunctionGroups.Take(3).Select(g => (Control)Tool(null, g.Name, "Fungsi " + g.Name.ToLowerInvariant(), () => ShowFunctionMenu(g.Fns), menu: true)).ToArray())
                         .Stack(FunctionGroups.Skip(3).Select(g => (Control)Tool(null, g.Name, "Fungsi " + g.Name.ToLowerInvariant(), () => ShowFunctionMenu(g.Fns), menu: true)).ToArray());
@@ -1007,13 +1443,15 @@ namespace DepupOfficeDesktop.Forms
         private void ShowFileMenu()
         {
             var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
-            m.Items.Add("Ekspor (.xlsx / .csv / PDF)…", DepupIcons.Render("download", Theme.S(18), Theme.TEXT), (s, e) => SaveSpreadsheet());
+            m.Items.Add("Simpan\tCtrl+S", DepupIcons.Render("download", Theme.S(18), Theme.TEXT), (s, e) => Save());
+            m.Items.Add("Simpan sebagai… (.xlsx / .csv)\tCtrl+Shift+S", null, (s, e) => SaveAs());
             m.Items.Add("Cetak…", DepupIcons.Render("print", Theme.S(18), Theme.TEXT), (s, e) => PrintSheet());
+            m.Items.Add("Lembar baru\tShift+F11", null, (s, e) => AddSheet());
             var tpl = new ToolStripMenuItem("Templat", DepupIcons.Render("sheet", Theme.S(18), Theme.TEXT));
             AddTemplateItems(tpl.DropDownItems);
             m.Items.Add(tpl);
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add("Pengaturan Spreadsheet…", DepupIcons.Render("tune", Theme.S(18), Theme.TEXT), (s, e) => ShowExcelSettingsDialog());
+            m.Items.Add("Pengaturan spreadsheet…", DepupIcons.Render("tune", Theme.S(18), Theme.TEXT), (s, e) => ShowExcelSettingsDialog());
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Tutup", DepupIcons.Render("close", Theme.S(18), Theme.TEXT), (s, e) => Close());
             _ribbon.ShowFileMenu(m);
@@ -1084,6 +1522,7 @@ namespace DepupOfficeDesktop.Forms
                             EnsureCell(r0 + i, c0 + j);
                             var src = clip.Cells[i][j].Clone();
                             src.ValStr = ShiftFormula(src.ValStr, dr, dc);
+                            if (src.KeptFormula is { } kf) src.KeptFormula = FormulaRefs.Shift("=" + kf, dr, dc)[1..];
                             _matrix[r0 + i][c0 + j] = src;
                         }
                 });
@@ -1106,49 +1545,24 @@ namespace DepupOfficeDesktop.Forms
             });
         }
 
-        private static readonly System.Text.RegularExpressions.Regex CellRef =
-            new(@"(?<![A-Za-z0-9_.""])(\$?)([A-Z]{1,3})(\$?)([0-9]{1,7})(?![A-Za-z0-9_(])", System.Text.RegularExpressions.RegexOptions.Compiled);
-
         /// <summary>Geser referensi sel relatif dalam rumus (A1 → B2 untuk dr=1, dc=1); referensi $ tetap.</summary>
-        internal static string ShiftFormula(string raw, int dr, int dc)
-        {
-            if ((dr == 0 && dc == 0) || !raw.TrimStart().StartsWith("=")) return raw;
-            var sb = new StringBuilder();
-            bool inStr = false;
-            int start = 0;
-            void Flush(int end)
-            {
-                if (end <= start) return;
-                string part = raw[start..end];
-                sb.Append(inStr ? part : CellRef.Replace(part, m =>
-                {
-                    int col = 0;
-                    foreach (char ch in m.Groups[2].Value) col = col * 26 + (ch - 'A' + 1);
-                    col -= 1;
-                    int row = int.Parse(m.Groups[4].Value) - 1;
-                    if (m.Groups[1].Value.Length == 0) col += dc;
-                    if (m.Groups[3].Value.Length == 0) row += dr;
-                    if (col < 0 || row < 0) return "#REF!";
-                    return m.Groups[1].Value + XlsxWriter.ColumnName(col) + m.Groups[3].Value + (row + 1);
-                }));
-            }
-            for (int i = 0; i < raw.Length; i++)
-            {
-                if (raw[i] != '"') continue;
-                Flush(inStr ? i + 1 : i);
-                start = inStr ? i + 1 : i;
-                inStr = !inStr;
-            }
-            Flush(raw.Length);
-            return sb.ToString();
-        }
+        internal static string ShiftFormula(string raw, int dr, int dc) => FormulaRefs.Shift(raw, dr, dc);
+
+        /// <summary>Teks yang disunting (bilah rumus / sel): rumus asal Excel ditampilkan sebagai rumus, bukan nilai tersimpannya.</summary>
+        private static string EditText(SheetCell c) => c.KeptFormula is { } f ? "=" + f : c.ValStr;
+
+        /// <summary>Sel aktif berisi rumus asal Excel yang tidak dihitung editor ini: dijelaskan di bilah status.</summary>
+        private string? KeptHint() =>
+            _activeRow < _matrix.Count && _activeCol < _matrix[_activeRow].Count && _matrix[_activeRow][_activeCol].KeptFormula != null
+                ? "Rumus Excel dipertahankan · yang tampak = hasil tersimpan, dihitung ulang saat dibuka di Excel"
+                : null;
 
         /// <summary>Statistik pilihan di bilah status (Rata-rata · Hitungan · Jumlah), seperti Excel.</summary>
         private void UpdateSelectionStats()
         {
             if (_docMode || _modeHint == null) return;
             int n = _grid.GetCellCount(DataGridViewElementStates.Selected);
-            if (n < 2 || n > 50_000) { _modeHint.Text = "Siap"; return; }
+            if (n < 2 || n > 50_000) { _modeHint.Text = KeptHint() ?? "Siap"; return; }
             int count = 0, nums = 0;
             double sum = 0;
             foreach (DataGridViewCell c in _grid.SelectedCells)
@@ -1169,7 +1583,7 @@ namespace DepupOfficeDesktop.Forms
             if (!_grid.EndEdit()) return;
             PushUndo();
             change();
-            _dirty = true;
+            MarkDirty();
             RenderGrid();
         }
 
@@ -1362,7 +1776,7 @@ namespace DepupOfficeDesktop.Forms
             {
                 PushUndo();
                 _merges.RemoveAll(existing.Contains);
-                _dirty = true;
+                MarkDirty();
                 RenderGrid();
                 Theme.Toast(this, "Sel dipisahkan");
                 return;
@@ -1373,7 +1787,7 @@ namespace DepupOfficeDesktop.Forms
             for (int r = rg.Top; r <= rg.Bottom; r++)
                 for (int c = rg.Left; c <= rg.Right; c++)
                     if (!rg.IsAnchor(r, c) && r < _matrix.Count && c < _matrix[r].Count && _matrix[r][c].ValStr.Length > 0) others++;
-            if (others > 0 && askFirst && MessageBox.Show(this,
+            if (others > 0 && askFirst && Msg.Show(this,
                     $"Hanya isi sel kiri-atas ({CellRange.A1(rg.Top, rg.Left)}) yang dipertahankan; isi {others} sel lain akan dihapus.",
                     "Gabungkan sel?", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             PushUndo();
@@ -1387,7 +1801,7 @@ namespace DepupOfficeDesktop.Forms
             _matrix[rg.Top][rg.Left].Align = HAlign.CENTER;   // "Gabung & tengahkan" (Android)
             _merges.Add(rg);
             _activeRow = rg.Top; _activeCol = rg.Left;
-            _dirty = true;
+            MarkDirty();
             RenderGrid();
         }
 
@@ -1425,7 +1839,7 @@ namespace DepupOfficeDesktop.Forms
         {
             PushUndo();
             foreach (int c in cols) SetColDp(c, dp);
-            _dirty = true;
+            MarkDirty();
             RenderGrid();
         }
 
@@ -1453,7 +1867,7 @@ namespace DepupOfficeDesktop.Forms
             if (rg.Cols > 200) { Theme.Toast(this, "Pilih paling banyak 200 kolom"); return; }
             PushUndo();
             for (int c = rg.Left; c <= rg.Right; c++) SetColDp(c, FitColumnDp(c));
-            _dirty = true;
+            MarkDirty();
             RenderGrid();
         }
 
@@ -1461,7 +1875,7 @@ namespace DepupOfficeDesktop.Forms
         {
             PushUndo();
             foreach (var k in _colW.Where(kv => kv.Value <= 0f).Select(kv => kv.Key).ToList()) _colW.Remove(k);
-            _dirty = true;
+            MarkDirty();
             RenderGrid();
         }
 
@@ -1594,18 +2008,18 @@ namespace DepupOfficeDesktop.Forms
         private int _engineGeneration = -1, _engineRows = -1, _engineCols = -1;
         private string? _engineCurrency;
 
-        private sealed class EngineSource(SheetEditorForm owner) : FormulaEngine.ISource
+        /// <summary>Isi satu lembar untuk mesin rumus (lembar aktif, atau lembar lain saat buku kerja disimpan).</summary>
+        private sealed class MatrixSource(List<List<SheetCell>> m, Func<int> cols, Func<string, double?> number) : FormulaEngine.ISource
         {
             public string? Raw(int r, int c)
             {
-                var m = owner._matrix;
                 if (r < 0 || r >= m.Count || c < 0 || c >= m[r].Count) return null;
                 string raw = m[r][c].ValStr;
                 return raw.TrimStart().StartsWith('=') ? raw.Trim() : raw;
             }
-            public int RowCount() => owner._matrix.Count;
-            public int ColCount() => owner._numCols;
-            public double? Number(string text) => owner.ParseNumber(text);
+            public int RowCount() => m.Count;
+            public int ColCount() => cols();
+            public double? Number(string text) => number(text);
         }
 
         /// <summary>Mesin rumus dengan cache yang dibuang setiap isi, ukuran lembar, atau simbol mata uang berubah.</summary>
@@ -1613,7 +2027,7 @@ namespace DepupOfficeDesktop.Forms
         {
             get
             {
-                _engine ??= new FormulaEngine(new EngineSource(this));
+                _engine ??= new FormulaEngine(new MatrixSource(_matrix, () => _numCols, ParseNumber));
                 if (_engineGeneration != SheetCell.Generation || _engineRows != _matrix.Count || _engineCols != _numCols || _engineCurrency != _currentCurrency)
                 {
                     _engine.Clear();
@@ -1629,47 +2043,18 @@ namespace DepupOfficeDesktop.Forms
 
         private double? CellNumber(int r, int c) => CellResult(r, c) as double?;
 
-        private double? ParseNumber(string raw)
-        {
-            string s = string.IsNullOrWhiteSpace(_currentCurrency) ? raw.Trim() :
-                raw.Trim().Replace(_currentCurrency, "", StringComparison.OrdinalIgnoreCase);
-            s = s
-                .Replace("Rp", "", StringComparison.OrdinalIgnoreCase)
-                .Replace("$", "")
-                .Replace("€", "")
-                .Replace(" ", "");
-            if (string.IsNullOrEmpty(s) || !s.Any(char.IsDigit)) return null;
-            if (!Regex.IsMatch(s, @"^[+\-0-9.,]+$")) return null;
-            if (s.Length > 1 && s.StartsWith("0") && !s.StartsWith("0.") && !s.StartsWith("0,")) return null;
+        /// <summary>Angka dari teks sel: aturan yang sama dengan penulis .xlsx (<see cref="SheetNumber.Parse"/>) + simbol mata uang pilihan.</summary>
+        private double? ParseNumber(string raw) => SheetNumber.Parse(raw, _currentCurrency);
 
-            bool hasDot = s.Contains('.');
-            bool hasComma = s.Contains(',');
-            if (hasDot && hasComma)
-            {
-                s = s.LastIndexOf(',') > s.LastIndexOf('.')
-                    ? s.Replace(".", "").Replace(',', '.')
-                    : s.Replace(",", "");
-            }
-            else if (hasComma)
-            {
-                int dec = s.Substring(s.LastIndexOf(',') + 1).Length;
-                s = (dec is >= 1 and <= 2 && s.Count(ch => ch == ',') == 1) ? s.Replace(',', '.') : s.Replace(",", "");
-            }
-            else if (hasDot)
-            {
-                int dec = s.Substring(s.LastIndexOf('.') + 1).Length;
-                int groups = s.Count(ch => ch == '.');
-                s = (groups == 1 && dec != 3) ? s : s.Replace(".", "");
-            }
-            return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
-        }
+        private string DisplayValue(int r, int c) => DisplayOf(_matrix, Engine, r, c);
 
-        private string DisplayValue(int r, int c)
+        /// <summary>Teks tampilan sel: isi apa adanya, atau hasil rumus berformat id-ID (seperti Android).</summary>
+        private string DisplayOf(List<List<SheetCell>> m, FormulaEngine engine, int r, int c)
         {
-            if (r < 0 || r >= _matrix.Count || c < 0 || c >= _matrix[r].Count) return "";
-            string raw = _matrix[r][c].ValStr;
+            if (r < 0 || r >= m.Count || c < 0 || c >= m[r].Count) return "";
+            string raw = m[r][c].ValStr;
             if (!raw.TrimStart().StartsWith("=")) return raw;
-            return CellResult(r, c) switch
+            return engine.Value(r, c) switch
             {
                 null => "",
                 double d when double.IsNaN(d) || double.IsInfinity(d) => "#NUM!",
@@ -1683,19 +2068,18 @@ namespace DepupOfficeDesktop.Forms
         private void ShowMoreMenu(Control anchor)
         {
             var menu = new ContextMenuStrip();
-            string Title() => string.IsNullOrWhiteSpace(_sheetTitleEt.Text) ? "Spreadsheet Excel" : _sheetTitleEt.Text.Trim();
             var tpl = new ToolStripMenuItem("Templat", DepupIcons.Render("sheet", Theme.S(18), Theme.TEXT));
             AddTemplateItems(tpl.DropDownItems);
             menu.Items.Add(tpl);
-            menu.Items.Add(_docMode ? "Kembali ke Mode Sheet" : "Mode Dokumen (pratinjau halaman)", DepupIcons.Render(_docMode ? "sheet" : "doc", Theme.S(18), Theme.TEXT),
+            menu.Items.Add(_docMode ? "Kembali ke mode lembar" : "Mode dokumen (pratinjau halaman)", DepupIcons.Render(_docMode ? "sheet" : "doc", Theme.S(18), Theme.TEXT),
                 (s, e) => SetDocMode(!_docMode));
             if (_colW.Values.Any(w => w <= 0f))
-                menu.Items.Add("Tampilkan Semua Kolom", DepupIcons.Render("sheet", Theme.S(18), Theme.TEXT), (s, e) => ShowAllColumns());
-            menu.Items.Add("Pengaturan Spreadsheet", DepupIcons.Render("tune", Theme.S(18), Theme.TEXT), (s, e) => ShowExcelSettingsDialog());
+                menu.Items.Add("Tampilkan semua kolom", DepupIcons.Render("sheet", Theme.S(18), Theme.TEXT), (s, e) => ShowAllColumns());
+            menu.Items.Add("Pengaturan spreadsheet", DepupIcons.Render("tune", Theme.S(18), Theme.TEXT), (s, e) => ShowExcelSettingsDialog());
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Bacakan Isi Tabel", DepupIcons.Render("volume", Theme.S(18), Theme.TEXT),
-                (s, e) => VoiceReaderManager.ShowVoiceReaderDialog(this, Title(), GetReadableGridText()));
-            menu.Items.Add("Cetak Spreadsheet", DepupIcons.Render("print", Theme.S(18), Theme.TEXT), (s, e) => PrintSheet());
+            menu.Items.Add("Bacakan isi tabel", DepupIcons.Render("volume", Theme.S(18), Theme.TEXT),
+                (s, e) => VoiceReaderManager.ShowVoiceReaderDialog(this, SheetTitle(), GetReadableGridText()));
+            menu.Items.Add("Cetak spreadsheet", DepupIcons.Render("print", Theme.S(18), Theme.TEXT), (s, e) => PrintSheet());
             menu.Closed += (s, e) => BeginInvoke(new Action(menu.Dispose));
             menu.Show(anchor, new Point(anchor.Width - menu.PreferredSize.Width, anchor.Height + Theme.S(4)));
         }
@@ -1705,12 +2089,12 @@ namespace DepupOfficeDesktop.Forms
             void ReplaceTemplate(Action initialize)
             {
                 _grid.EndEdit();
-                if (_dirty && MessageBox.Show(this, "Ganti lembar kerja dan buang perubahan yang belum disimpan?",
-                    "Templat Spreadsheet", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (_dirty && Msg.Show(this, "Ganti lembar kerja dan buang perubahan yang belum disimpan?",
+                    "Templat spreadsheet", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 PushUndo();
                 initialize();
                 _activeRow = _activeCol = 0;
-                _dirty = true;
+                MarkDirty();
                 RenderGrid();
             }
             items.Add("Laporan Keuangan & Sales", null, (s, e) => ReplaceTemplate(SeedDefaultMatrix));
@@ -1738,14 +2122,14 @@ namespace DepupOfficeDesktop.Forms
                 BackColor = Theme.SURFACE
             };
 
-            var lblCurr = new Label { Text = "Simbol Mata Uang:", Font = Theme.FontLabel(10f), Location = new Point(20, 24), AutoSize = true };
+            var lblCurr = new Label { Text = "Simbol mata uang:", Font = Theme.FontLabel(10f), Location = new Point(20, 24), AutoSize = true };
             var cmbCurr = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(175, 22), Width = 185, Font = Theme.FontBody(10f) };
             cmbCurr.Items.AddRange(new object[] { "Rp", "$", "€" });
             cmbCurr.SelectedItem = _currentCurrency;
 
             var chkGrid = new CheckBox
             {
-                Text = "Tampilkan Garis Kisi Tabel (Gridlines)",
+                Text = "Tampilkan garis kisi tabel",
                 Checked = _currentGridlines,
                 Font = Theme.FontLabel(10f),
                 Location = new Point(20, 74),
@@ -1771,14 +2155,16 @@ namespace DepupOfficeDesktop.Forms
             dlg.ShowDialog(this);
         }
 
-        private List<List<string>> GetExportRows()
+        private List<List<string>> GetExportRows() => ExportRows(_matrix, _numCols, Engine);
+
+        private List<List<string>> ExportRows(List<List<SheetCell>> m, int cols, FormulaEngine engine)
         {
-            var rows = new List<List<string>>();
-            for (int r = 0; r < _matrix.Count; r++)
+            var rows = new List<List<string>>(m.Count);
+            for (int r = 0; r < m.Count; r++)
             {
-                var row = new List<string>(_numCols);
-                for (int c = 0; c < _numCols; c++)
-                    row.Add(DisplayValue(r, c));
+                var row = new List<string>(cols);
+                for (int c = 0; c < cols; c++)
+                    row.Add(DisplayOf(m, engine, r, c));
                 rows.Add(row);
             }
             return rows;
@@ -1802,113 +2188,302 @@ namespace DepupOfficeDesktop.Forms
             return sb.ToString().Trim();
         }
 
-        private Dictionary<(int Row, int Column), (string Expression, object? Value)> GetExportFormulas()
+        private Dictionary<(int Row, int Column), (string Expression, object? Value)> GetExportFormulas() => ExportFormulas(_matrix, _numCols, Engine);
+
+        /// <summary>
+        /// Rumus per sel untuk .xlsx: rumus DepUp dengan hasil hitungnya, dan rumus asal Excel (<see cref="SheetCell.KeptFormula"/>)
+        /// apa adanya dengan nilai tersimpannya. Excel menghitung ulang semuanya saat berkas dibuka.
+        /// </summary>
+        private Dictionary<(int Row, int Column), (string Expression, object? Value)> ExportFormulas(List<List<SheetCell>> m, int cols, FormulaEngine engine)
         {
-            var formulas = new Dictionary<(int, int), (string, object?)>();
-            for (int row = 0; row < _matrix.Count; row++)
+            var formulas = new Dictionary<(int Row, int Column), (string Expression, object? Value)>();
+            for (int row = 0; row < m.Count; row++)
             {
-                for (int column = 0; column < Math.Min(_numCols, _matrix[row].Count); column++)
+                for (int column = 0; column < Math.Min(cols, m[row].Count); column++)
                 {
-                    string raw = _matrix[row][column].ValStr.Trim();
+                    var cell = m[row][column];
+                    if (cell.KeptFormula is { } kept)
+                    {
+                        string shown = cell.ValStr;
+                        object? cached = shown.Length == 0 ? null : SheetNumber.Parse(shown) is double num ? num : (object)shown;
+                        formulas.Add((row, column), (kept, cached));
+                        continue;
+                    }
+                    string raw = cell.ValStr.Trim();
                     if (!raw.StartsWith("=") || raw.Length == 1) continue;
                     // nilai tersimpan = hasil terakhir; galat ditulis tanpa nilai agar Excel menghitung ulang
-                    object? value = CellResult(row, column) is FormulaEngine.FErr ? null : CellResult(row, column);
+                    object? value = engine.Value(row, column);
+                    if (value is FormulaEngine.FErr) value = null;
                     formulas.Add((row, column), (XlsxWriter.ExcelFormula(raw), value));
                 }
             }
             return formulas;
         }
 
-        /// <summary>Ekspor/simpan lembar kerja. true = berkas tersimpan (dipakai juga oleh dialog tutup "Simpan").</summary>
-        private bool SaveSpreadsheet()
+        /// <summary>Satu lembar untuk .xlsx: nilai tampilan, rumus + hasil, gaya, lebar kolom, gabungan, tersembunyi.</summary>
+        private XlsxWriter.SheetOut ExportPage(int i)
+        {
+            var (m, cols, merges, colW) = PageView(i);
+            var engine = i == _activePage ? Engine : new FormulaEngine(new MatrixSource(m, () => cols, ParseNumber));
+            var styleSnap = m.Select(row => row.Select(c => c.Style).ToArray()).ToArray();
+            // lebar kolom (karakter Excel; 0 = disembunyikan) + sel gabungan, dibaca Android XlsxBookReader apa adanya
+            var widths = Enumerable.Range(0, cols).ToDictionary(c => c, c =>
+            {
+                float dp = colW.TryGetValue(c, out float w) ? w : SheetUnits.DEFAULT_COL_W;
+                return dp <= 0f ? 0f : dp / SheetUnits.DP_PER_CHAR;
+            });
+            return new XlsxWriter.SheetOut(_pages[i].Name, ExportRows(m, cols, engine))
+            {
+                ColumnCount = cols,
+                Formulas = ExportFormulas(m, cols, engine),
+                ColWidths = widths,
+                Merges = new List<CellRange>(merges),
+                // gaya per sel (tebal/miring/garis bawah/coret/perataan/isi) seperti styleOf Android
+                StyleOf = (r, c) => r < styleSnap.Length && c < styleSnap[r].Length ? styleSnap[r][c] : null,
+                Hidden = _pages[i].Hidden
+            };
+        }
+
+        // ================= SIMPAN =================
+
+        private enum SaveRoute { Cancel, Copy, Proceed }
+
+        /// <summary>Nama buku kerja di bilah judul: nama berkas, atau nama templat untuk buku kerja baru.</summary>
+        private string DocName =>
+            _savePath != null ? Path.GetFileName(_savePath)
+            : _sourceFilePath != null ? Path.GetFileName(_sourceFilePath)
+            : _newName;
+
+        internal bool IsDirty => _dirty;
+        internal string? SavePath => _savePath;
+        internal IReadOnlyList<string> LossyItems => _lossy;
+
+        private void MarkDirty()
+        {
+            _recover?.Changed();
+            if (_dirty) return;
+            _dirty = true;
+            UpdateTitle();
+        }
+
+        private void UpdateTitle()
+        {
+            if (_titleLbl == null) return;
+            _titleLbl.Text = (_dirty ? "● " : "") + DocName;
+            Text = DocName + " — Editor Spreadsheet — " + Theme.AppName;
+        }
+
+        private static bool IsCsvPath(string path) => Path.GetExtension(path).ToLowerInvariant() is ".csv" or ".txt";
+
+        /// <summary>Hanya .xlsx dan CSV yang ditimpa langsung: .xlsm/.xltx/.xls rusak bila ditulis sebagai .xlsx biasa.</summary>
+        private static bool CanSaveInPlace(string path) => Path.GetExtension(path).ToLowerInvariant() is ".xlsx" or ".csv" or ".txt";
+
+        private static bool SamePath(string a, string b)
+        {
+            try { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+        }
+
+        /// <summary>Simpan (Ctrl+S): timpa berkas yang sedang disunting; buku kerja baru → Simpan Sebagai. true = tersimpan.</summary>
+        internal bool Save()
         {
             if (!_grid.EndEdit()) return false;
-            string title = string.IsNullOrWhiteSpace(_sheetTitleEt.Text) ? "Spreadsheet_Excel" : _sheetTitleEt.Text.Trim();
-            string defaultName = _sourceName == null ? AppStorage.BaseName(title) : _sourceName + "_edit";
+            if (_savePath is not { } path) return SaveAs();
+            return AskLossyOverwrite(path, offerCopy: true) switch
+            {
+                SaveRoute.Proceed => SaveTo(path),
+                SaveRoute.Copy => SaveAs(asCopy: true),
+                _ => false
+            };
+        }
 
+        /// <summary>Simpan Sebagai (Ctrl+Shift+S): .xlsx berisi semua lembar, atau .csv berisi lembar aktif.</summary>
+        internal bool SaveAs(bool asCopy = false, bool forceXlsx = false)
+        {
+            if (!_grid.EndEdit()) return false;
+            string? current = _savePath ?? _sourceFilePath;
+            string? dir = null;
+            try { if (current != null) dir = Path.GetDirectoryName(Path.GetFullPath(current)); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
+            bool csv = !forceXlsx && !asCopy && current != null && IsCsvPath(current);
+            string baseName = current != null ? Path.GetFileNameWithoutExtension(current) : AppStorage.BaseName(_newName);
+            if (asCopy) baseName += " (salinan)";
             using var sfd = new SaveFileDialog
             {
-                Title = "Ekspor Spreadsheet (.xlsx / .csv)",
-                InitialDirectory = AppStorage.OutDir,
-                FileName = $"{defaultName}.xlsx",
-                Filter = "Excel Workbook (*.xlsx)|*.xlsx|CSV Comma Delimited (*.csv)|*.csv"
+                Title = asCopy ? "Simpan sebagai salinan" : "Simpan buku kerja",
+                InitialDirectory = dir != null && Directory.Exists(dir) ? dir : AppStorage.OutDir,
+                FileName = baseName + (csv ? ".csv" : ".xlsx"),
+                Filter = "Buku Kerja Excel (*.xlsx)|*.xlsx|CSV (*.csv)|*.csv",
+                FilterIndex = csv ? 2 : 1,
+                DefaultExt = csv ? "csv" : "xlsx",
+                AddExtension = true,
+                OverwritePrompt = true
             };
-            if (sfd.ShowDialog(this) != DialogResult.OK) return false;
+            string target;
+            while (true)
+            {
+                if (sfd.ShowDialog(this) != DialogResult.OK) return false;
+                target = sfd.FileName;
+                if (CanSaveInPlace(target)) break;
+                Msg.Show(this, "Simpan sebagai buku kerja Excel (.xlsx) atau CSV (.csv).", "Simpan sebagai", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                sfd.FileName = Path.GetFileNameWithoutExtension(target) + ".xlsx";
+            }
+            // memilih berkas asal di dialog ini juga menimpanya
+            if (AskLossyOverwrite(target, offerCopy: false) != SaveRoute.Proceed) return false;
+            return SaveTo(target);
+        }
 
-            string outPath = sfd.FileName;
-            string pdfPath = Path.ChangeExtension(outPath, ".pdf");
-            if (File.Exists(pdfPath))
-                pdfPath = Path.Combine(Path.GetDirectoryName(outPath)!,
-                    $"{Path.GetFileNameWithoutExtension(outPath)}_{DateTime.Now:yyyyMMdd_HHmmss_fff}.pdf");
+        /// <summary>
+        /// Berkas asal berisi hal yang belum bisa disunting di sini (grafik, format angka, …): tanya sekali sebelum
+        /// menimpanya. Pilihan utama = simpan sebagai salinan, berkas asli tetap utuh.
+        /// </summary>
+        private SaveRoute AskLossyOverwrite(string path, bool offerCopy)
+        {
+            if (_lossy.Count == 0 || _overwriteApproved || _sourceFilePath == null || !SamePath(path, _sourceFilePath)) return SaveRoute.Proceed;
+            var items = _lossy.Take(8).Select(x => "•  " + x).ToList();
+            if (_lossy.Count > 8) items.Add($"•  dan {_lossy.Count - 8} hal lain");
+            using var d = new Dlg("Timpa berkas asli?", "", 540);
+            d.Label($"“{Path.GetFileName(path)}” berisi hal yang belum bisa disunting di editor ini. Bila berkas ini ditimpa, hal berikut hilang darinya:", false, Theme.TEXT, 0);
+            d.Label(string.Join("\n", items), false, Theme.TEXT, 6);
+            d.Label(offerCopy ? "Simpan sebagai salinan agar berkas asli tetap utuh." : "Pilih nama lain bila berkas asli ingin dipertahankan.", false, Theme.MUTED, 8);
+            var route = SaveRoute.Cancel;
+            if (offerCopy) d.Action("Simpan sebagai salinan…", true, () => { route = SaveRoute.Copy; d.Close(); });
+            d.Action("Timpa berkas asli", false, () => { route = SaveRoute.Proceed; d.Close(); }, Theme.RED);
+            d.Action("Batal", false, d.Close, Theme.TEXT);
+            d.ShowDialog(this);
+            if (route == SaveRoute.Proceed) _overwriteApproved = true;
+            return route;
+        }
 
+        /// <summary>CSV hanya berisi teks satu lembar: beri tahu sekali bila ada yang tidak ikut. Copy = simpan sebagai .xlsx.</summary>
+        private SaveRoute AskCsvLoss()
+        {
+            if (_csvApproved) return SaveRoute.Proceed;
+            int others = _pages.Count - 1;
+            bool formulas = _matrix.Any(r => r.Any(c => c.KeptFormula != null || c.ValStr.TrimStart().StartsWith('=')));
+            if (others == 0 && !formulas) return SaveRoute.Proceed;
+            var lines = new List<string>();
+            if (others > 0) lines.Add($"•  Hanya lembar “{_pages[_activePage].Name}” yang tersimpan; {others} lembar lain tidak ikut.");
+            if (formulas) lines.Add("•  Rumus disimpan sebagai hasilnya.");
+            lines.Add("•  Format sel, lebar kolom, dan sel gabungan tidak ikut.");
+            using var d = new Dlg("Simpan sebagai CSV?", "", 520);
+            d.Label("CSV hanya menyimpan teks dari satu lembar:\n\n" + string.Join("\n", lines), false, Theme.TEXT, 0);
+            var route = SaveRoute.Cancel;
+            d.Action("Simpan sebagai .xlsx…", true, () => { route = SaveRoute.Copy; d.Close(); });
+            d.Action("Tetap simpan CSV", false, () => { route = SaveRoute.Proceed; d.Close(); }, Theme.TEXT);
+            d.Action("Batal", false, d.Close, Theme.TEXT);
+            d.ShowDialog(this);
+            if (route == SaveRoute.Proceed) _csvApproved = true;
+            return route;
+        }
+
+        /// <summary>
+        /// Tulis buku kerja ke <paramref name="path"/> lewat berkas sementara di folder yang sama, lalu ganti berkasnya:
+        /// bila gagal (mis. berkas sedang dibuka di Excel) berkas lama tetap utuh. .xlsx = semua lembar, CSV = lembar aktif.
+        /// </summary>
+        internal bool SaveTo(string path)
+        {
+            if (!_grid.EndEdit()) return false;
+            bool csv = IsCsvPath(path);
+            if (csv)
+            {
+                switch (AskCsvLoss())
+                {
+                    case SaveRoute.Cancel: return false;
+                    case SaveRoute.Copy: return SaveAs(forceXlsx: true);
+                }
+            }
+            char sep = _csvSeparator != '\0' ? _csvSeparator
+                : AppStorage.Config.SheetCsvSeparator == ";" ? ';' : AppStorage.Config.SheetCsvSeparator == "\t" ? '\t' : ',';
+            List<List<string>>? csvRows = null;
+            List<XlsxWriter.SheetOut>? book = null;
             try
             {
-                var exportRows = GetExportRows();
-                var boldRows = _matrix.Select((r, idx) => (r, idx)).Where(x => x.r.Any(c => c.IsBold)).Select(x => x.idx).ToHashSet();
-
-                bool csv = outPath.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
-                string separator = AppStorage.Config.SheetCsvSeparator is ";" or "\t" ? AppStorage.Config.SheetCsvSeparator : ",";
-                var formulas = csv ? null : GetExportFormulas();
-                int columns = _numCols;
-                // lebar kolom (karakter Excel) + sel gabungan, dibaca Android XlsxBookReader apa adanya
-                var widths = csv ? null : Enumerable.Range(0, columns).ToDictionary(c => c, c => ColDp(c) <= 0f ? 0f : ColDp(c) / SheetUnits.DP_PER_CHAR);
-                var merges = csv ? null : new List<CellRange>(_merges);
-                // gaya per sel (tebal/miring/garis bawah/coret/perataan/isi) seperti styleOf Android
-                var styleSnap = csv ? null : _matrix.Select(row => row.Select(c => c.Style).ToArray()).ToArray();
-                Func<int, int, SheetStyle?>? styleOf = styleSnap == null ? null
-                    : (r, c) => r < styleSnap.Length && c < styleSnap[r].Length ? styleSnap[r][c] : null;
-                if (!Ui.Busy(this, "Menyimpan lembar kerja…", _ =>
-                {
-                    string temp = outPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                    try
-                    {
-                        if (csv)
-                        {
-                            var csvLines = exportRows.Select(row => string.Join(separator, row.Select(cell => $"\"{cell.Replace("\"", "\"\"")}\"")));
-                            File.WriteAllLines(temp, csvLines, Encoding.UTF8);
-                        }
-                        else XlsxWriter.Write(temp, title, exportRows, boldRows, columns, formulas, widths, merges, styleOf);
-                        File.Move(temp, outPath, overwrite: true);
-                    }
-                    finally { if (File.Exists(temp)) File.Delete(temp); }
-                })) return false;
-
-                _dirty = false;
-                AppStorage.AddRecent(outPath);
-                AppStorage.SetLastJob("Spreadsheet Diekspor", outPath);
-
-                string pdfText = $"LAPORAN SPREADSHEET EXCEL\nJudul: {title}\n\n" +
-                                 string.Join("\n", exportRows.Select(r => string.Join("  |  ", r)));
-                // lembar kerja sudah tersimpan; salinan PDF hanya pelengkap
-                if (!Ui.Busy(this, "Membuat salinan PDF…", _ => PdfEngine.TextToPdf(pdfText, pdfPath))) return true;
-                AppStorage.AddRecent(pdfPath);
-
-                MessageBox.Show(
-                    this,
-                    $"Spreadsheet berhasil diekspor:\n• {outPath}\n\nSalinan PDF juga dibuat:\n• {pdfPath}",
-                    "Spreadsheet Berhasil Diekspor",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
-                return true;
+                Cursor = Cursors.WaitCursor;
+                if (csv) csvRows = GetExportRows();
+                else book = Enumerable.Range(0, _pages.Count).Select(ExportPage).ToList();
             }
-            catch (Exception ex)
+            finally { Cursor = Cursors.Default; }
+            int active = _activePage;
+            if (!Ui.Busy(this, $"Menyimpan “{Path.GetFileName(path)}”…", _ =>
             {
-                MessageBox.Show(this, $"Gagal mengekspor spreadsheet: {ex.Message}", "Gagal", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
+                string full = Path.GetFullPath(path);
+                string temp = Path.Combine(Path.GetDirectoryName(full)!, $"~{Path.GetFileName(full)}.{Guid.NewGuid():N}.tmp");
+                try
+                {
+                    if (csvRows != null) WriteCsv(temp, csvRows, sep);
+                    else XlsxWriter.WriteBook(temp, book!, active);
+                    ReplaceFile(temp, full);
+                }
+                finally
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            })) return false;
+
+            _savePath = path;
+            if (csv) _csvSeparator = sep;
+            _lossy.Clear();               // berkas itu kini hasil editor ini sendiri
+            if (_notice != null) _notice.Visible = false;
+            if (_recoveredNotice != null) _recoveredNotice.Visible = false;
+            _recover?.Saved();
+            _overwriteApproved = false;
+            _dirty = false;
+            UpdateTitle();
+            AppStorage.AddRecent(path);
+            AppStorage.SetLastJob("Spreadsheet disimpan", path);
+            Theme.Toast(this, "Tersimpan: " + Path.GetFileName(path));
+            return true;
+        }
+
+        /// <summary>
+        /// CSV seperti Excel: UTF-8 (BOM agar Excel mengenali huruf non-ASCII), tanda kutip hanya bila perlu, baris dan
+        /// kolom kosong di ujung lembar tidak ditulis.
+        /// </summary>
+        internal static void WriteCsv(string path, IReadOnlyList<IReadOnlyList<string>> rows, char sep)
+        {
+            int lastRow = -1, width = 0;
+            for (int r = 0; r < rows.Count; r++)
+                for (int c = rows[r].Count - 1; c >= 0; c--)
+                    if (!string.IsNullOrEmpty(rows[r][c])) { lastRow = r; width = Math.Max(width, c + 1); break; }
+            var special = new[] { sep, '"', '\r', '\n' };
+            string Field(string v) =>
+                v.IndexOfAny(special) >= 0 || (v.Length > 0 && (char.IsWhiteSpace(v[0]) || char.IsWhiteSpace(v[^1])))
+                    ? "\"" + v.Replace("\"", "\"\"") + "\""
+                    : v;
+            using var w = new StreamWriter(path, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            for (int r = 0; r <= lastRow; r++)
+            {
+                for (int c = 0; c < width; c++)
+                {
+                    if (c > 0) w.Write(sep);
+                    w.Write(Field(c < rows[r].Count ? rows[r][c] ?? "" : ""));
+                }
+                w.Write("\r\n");
             }
         }
 
-        private string DocumentName =>
-            _sourceFilePath != null ? Path.GetFileName(_sourceFilePath)
-            : string.IsNullOrWhiteSpace(_sheetTitleEt.Text) ? "Spreadsheet baru" : _sheetTitleEt.Text.Trim();
+        /// <summary>Ganti berkas tujuan dengan berkas sementara; File.Replace mempertahankan tanggal dibuat &amp; atribut berkas lama.</summary>
+        private static void ReplaceFile(string temp, string dest)
+        {
+            if (!File.Exists(dest)) { File.Move(temp, dest); return; }
+            try { File.Replace(temp, dest, null, ignoreMetadataErrors: true); }
+            catch (Exception ex) when ((ex is PlatformNotSupportedException || ex is IOException) && File.Exists(temp) && File.Exists(dest))
+            {
+                // sistem berkas tanpa ReplaceFile (mis. sebagian folder jaringan); berkas terkunci tetap gagal di sini
+                File.Move(temp, dest, overwrite: true);
+            }
+        }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             _grid.EndEdit();
+            _recover?.Closing(e);
             if (_dirty && Ui.ShouldAskToSave(e))
             {
-                var choice = Ui.AskSaveChanges(this, DocumentName);
-                if (choice == SaveChoice.Cancel || (choice == SaveChoice.Save && !SaveSpreadsheet())) { e.Cancel = true; return; }
+                var choice = Ui.AskSaveChanges(this, DocName);
+                if (choice == SaveChoice.Cancel || (choice == SaveChoice.Save && !Save())) { e.Cancel = true; return; }
             }
             base.OnFormClosing(e);
         }

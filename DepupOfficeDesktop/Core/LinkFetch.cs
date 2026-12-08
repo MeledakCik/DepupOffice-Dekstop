@@ -28,7 +28,7 @@ namespace DepupOfficeDesktop.Core
         public sealed record Result(byte[] Bytes, Kind Kind, string Name);
 
         public const string NEED_LOGIN = "Link ini tidak langsung ke berkas PDF/Office (mungkin perlu login, mis. LMS). " +
-            "Buka link di browser, unduh berkasnya, lalu buka berkas itu di DepUp Office.";
+            "Buka link di browser, unduh berkasnya, lalu buka berkas itu di Depup Office.";
 
         private static readonly Regex UrlRe = new(@"https://[^\s<>""'`]+");
 
@@ -122,8 +122,8 @@ namespace DepupOfficeDesktop.Core
                 req.Headers.TryAddWithoutValidation("Accept", "application/pdf,application/octet-stream,*/*;q=0.8");
                 HttpResponseMessage res;
                 try { res = Http.Send(req, HttpCompletionOption.ResponseHeadersRead, ct); }
-                catch (HttpRequestException ex) { throw new LinkException("Tidak bisa terhubung: " + ex.Message); }
-                catch (TaskCanceledException) when (!ct.IsCancellationRequested) { throw new LinkException("Server terlalu lama menjawab."); }
+                catch (HttpRequestException ex) { throw new LinkException(ConnectProblem(ex)); }
+                catch (TaskCanceledException) when (!ct.IsCancellationRequested) { throw new LinkException("Server terlalu lama menjawab. Coba lagi nanti."); }
                 using (res)
                 {
                     int code = (int)res.StatusCode;
@@ -136,17 +136,27 @@ namespace DepupOfficeDesktop.Core
                         continue;
                     }
                     if (code is 401 or 403) throw new LinkException(NEED_LOGIN);
-                    if (code is < 200 or > 299) throw new LinkException($"Server menjawab {code}. Coba buka link di browser.");
+                    if (code is 404 or 410) throw new LinkException("Berkas tidak ditemukan di alamat itu. Periksa lagi link-nya.");
+                    if (code == 429) throw new LinkException("Server sedang membatasi unduhan. Tunggu sebentar, lalu coba lagi.");
+                    if (code >= 500) throw new LinkException($"Server sedang bermasalah (kode {code}). Coba lagi nanti.");
+                    if (code is < 200 or > 299) throw new LinkException($"Server menolak permintaan (kode {code}). Coba buka link di browser.");
                     if (res.Content.Headers.ContentLength > MAX_BYTES) throw new LinkException($"Berkas lebih dari {MAX_BYTES >> 20} MB.");
-                    using var s = res.Content.ReadAsStream(ct);
                     var ms = new MemoryStream();
-                    var buf = new byte[1 << 16];
-                    int n;
-                    while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                    try
                     {
-                        ms.Write(buf, 0, n);
-                        if (ms.Length > MAX_BYTES) throw new LinkException($"Berkas lebih dari {MAX_BYTES >> 20} MB.");
-                        ct.ThrowIfCancellationRequested();
+                        using var s = res.Content.ReadAsStream(ct);
+                        var buf = new byte[1 << 16];
+                        int n;
+                        while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            ms.Write(buf, 0, n);
+                            if (ms.Length > MAX_BYTES) throw new LinkException($"Berkas lebih dari {MAX_BYTES >> 20} MB.");
+                            ct.ThrowIfCancellationRequested();
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException and not LinkException || ex is HttpRequestException)
+                    {
+                        throw new LinkException("Unduhan terputus di tengah jalan. Periksa koneksi internet, lalu coba lagi.");
                     }
                     var bytes = ms.ToArray();
                     var disp = res.Content.Headers.ContentDisposition?.ToString();
@@ -158,6 +168,19 @@ namespace DepupOfficeDesktop.Core
                 }
             }
             throw new LinkException("Terlalu banyak pengalihan.");
+        }
+
+        /// <summary>Galat jaringan sebagai kalimat untuk pengguna (pesan .NET berbahasa Inggris dan teknis).</summary>
+        private static string ConnectProblem(HttpRequestException ex)
+        {
+            if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
+                return "Komputer tidak tersambung ke internet. Sambungkan dulu, lalu coba lagi.";
+            return ex.HttpRequestError switch
+            {
+                HttpRequestError.NameResolutionError => "Alamat server tidak ditemukan. Periksa link dan koneksi internet.",
+                HttpRequestError.SecureConnectionError => "Koneksi aman (https) ke server gagal. Coba lagi nanti, atau buka link di browser.",
+                _ => "Tidak bisa terhubung ke server. Periksa koneksi internet, lalu coba lagi.",
+            };
         }
     }
 }

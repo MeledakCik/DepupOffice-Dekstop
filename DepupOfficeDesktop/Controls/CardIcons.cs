@@ -14,7 +14,9 @@ namespace DepupOfficeDesktop.Controls
         Vault, Letter, Person, Receipt, Calendar, Edit, Camera,
         Upload, Download, Share, Heart, Mail, Shield, Search, Chat, Wand, Check, Grid,
         // ikon Android tambahan (nama sama dengan res/drawable/ic_*.xml)
-        Note, Checklist, Crop, Cut, Bright, Widget, ZoomIn, Clock, Star, Pin, Home, Tools, Box, Bulb, Palette, Verified, Spark, Cloud, Offline, Plus
+        Note, Checklist, Crop, Cut, Bright, Widget, ZoomIn, Clock, Star, Pin, Home, Tools, Box, Bulb, Palette, Verified, Spark, Cloud, Offline, Plus,
+        // ikon khusus desktop (DepupIcons.Extra.cs)
+        Slides, Gear, PageNumber, BlankClean, Reorder, Save, DocAdd, Link, Restore, FitWidth, Sidebar
     }
 
     /// <summary>
@@ -80,6 +82,9 @@ namespace DepupOfficeDesktop.Controls
             CardIcon.Clock => "clock", CardIcon.Star => "star", CardIcon.Pin => "pin", CardIcon.Home => "home",
             CardIcon.Tools => "tools", CardIcon.Box => "box", CardIcon.Bulb => "bulb", CardIcon.Palette => "palette",
             CardIcon.Verified => "verified", CardIcon.Spark => "spark", CardIcon.Cloud => "cloud", CardIcon.Offline => "offline", CardIcon.Plus => "plus",
+            CardIcon.Slides => "slides", CardIcon.Gear => "gear", CardIcon.PageNumber => "page_number", CardIcon.BlankClean => "blank_clean",
+            CardIcon.Reorder => "reorder", CardIcon.Save => "save", CardIcon.DocAdd => "doc_add", CardIcon.Link => "link",
+            CardIcon.Restore => "restore", CardIcon.FitWidth => "fit_width", CardIcon.Sidebar => "sidebar",
             _ => "doc"
         };
 

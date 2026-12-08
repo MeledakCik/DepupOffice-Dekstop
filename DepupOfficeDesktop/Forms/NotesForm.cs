@@ -200,7 +200,7 @@ namespace DepupOfficeDesktop.Forms
 
         public static bool ConfirmDelete(IWin32Window owner, Note n)
         {
-            if (MessageBox.Show(owner, $"“{Notes.Headline(n)}” dihapus dari komputer ini.", "Hapus catatan?",
+            if (Msg.Show(owner, $"“{Notes.Headline(n)}” dihapus dari komputer ini.", "Hapus catatan?",
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return false;
             Notes.Delete(n.Id);
             return true;

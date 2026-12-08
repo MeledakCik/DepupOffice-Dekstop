@@ -31,10 +31,10 @@ namespace DepupOfficeDesktop.Core
             return PdfFile.Open(bytes, pw);
         }
 
-        private static string F(double v) => Pdf.Fmt(Math.Round(v, 3));
+        internal static string F(double v) => Pdf.Fmt(Math.Round(v, 3));
 
         /// <summary>Matriks dari koordinat "visual" (asal kiri-bawah halaman sebagaimana tampil) ke ruang pengguna PDF.</summary>
-        private static (string cm, float vw, float vh) VisualSpace(PdfFile.Page p)
+        internal static (string cm, float vw, float vh) VisualSpace(PdfFile.Page p)
         {
             float x0 = p.Box[0], y0 = p.Box[1], x1 = p.Box[2], y1 = p.Box[3];
             return p.Rotate switch
@@ -46,8 +46,12 @@ namespace DepupOfficeDesktop.Core
             };
         }
 
-        /// <summary>Bungkus isi halaman asli dengan q/Q lalu tempelkan <paramref name="overlayOps"/> di atasnya.</summary>
-        private static void Overlay(PdfSave.Ctx ctx, PdfFile f, PdfFile.Page p, string overlayOps, IEnumerable<int> alphas)
+        /// <summary>
+        /// Bungkus isi halaman asli dengan q/Q lalu tempelkan <paramref name="overlayOps"/> di atasnya. Overlay memakai font
+        /// /DpFB &amp; /DpFR (Helvetica), alfa /DpA{n}, dan XObject <paramref name="xobjects"/> (nama harus belum dipakai halaman).
+        /// </summary>
+        internal static void Overlay(PdfSave.Ctx ctx, PdfFile f, PdfFile.Page p, string overlayOps, IEnumerable<int> alphas,
+            IReadOnlyDictionary<string, PRef>? xobjects = null)
         {
             var pd = ctx.PageDict(p);
             var contents = new List<object?>();
@@ -76,10 +80,15 @@ namespace DepupOfficeDesktop.Core
                 var g = new PDict(); g["ca"] = a / 255.0; g["CA"] = a / 255.0;
                 gs["DpA" + a] = g;
             }
+            if (xobjects is { Count: > 0 })
+            {
+                var xo = Sub("XObject");
+                foreach (var kv in xobjects) xo[kv.Key] = kv.Value;
+            }
             pd["Resources"] = res;
         }
 
-        private static string Rgb(Color c) => $"{F(c.R / 255.0)} {F(c.G / 255.0)} {F(c.B / 255.0)}";
+        internal static string Rgb(Color c) => $"{F(c.R / 255.0)} {F(c.G / 255.0)} {F(c.B / 255.0)}";
 
         private static string TextOp(string s, float x, float y, float size, Color c, bool bold, int alpha = 255) =>
             "q " + (alpha < 255 ? $"/DpA{alpha} gs " : "") + $"{Rgb(c)} rg BT /{(bold ? "DpFB" : "DpFR")} {F(size)} Tf {F(x)} {F(y)} Td {PdfCanvas.Lit(s)} Tj ET Q\n";

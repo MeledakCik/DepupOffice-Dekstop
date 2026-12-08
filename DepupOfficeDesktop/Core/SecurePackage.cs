@@ -257,7 +257,7 @@ namespace DepupOfficeDesktop.Core
             try
             {
                 return OpenWithKeys(body, tag, meta, enc, mac)
-                    ?? throw new AccessCodeException("Kode akses salah, atau dokumen telah diubah di luar DepUp Office.", false);
+                    ?? throw new AccessCodeException("Kode akses salah, atau dokumen telah diubah di luar Depup Office.", false);
             }
             finally { Array.Clear(ikm); Array.Clear(enc); Array.Clear(mac); }
         }

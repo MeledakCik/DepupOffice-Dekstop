@@ -512,27 +512,32 @@ public sealed class AllFeaturesCoreTests : IDisposable
     [Fact]
     public void VaultEncryptsDecryptsWithPin()
     {
-        Assert.False(VaultManager.HasPin());
-        VaultManager.SetPin("2468");
-        Assert.True(VaultManager.HasPin());
-        Assert.True(VaultManager.CheckPin("2468"));
-        Assert.False(VaultManager.CheckPin("1111"));
+        VaultManager.IterationsOverride = 2_000;
+        try
+        {
+            Assert.False(VaultManager.HasPin());
+            using (VaultManager.CreateVault("Rahasia2468")) { }
+            Assert.True(VaultManager.HasPin());
+            Assert.Throws<VaultPinException>(() => VaultManager.Unlock("1111"));
+            using var vault = VaultManager.Unlock("Rahasia2468");
 
-        string secret = _t.F("rahasia.txt");
-        File.WriteAllText(secret, "Nomor rekening 123-456");
-        string enc = VaultManager.EncryptFile(secret);
-        Assert.StartsWith(AppStorage.VaultDir, enc);
-        Assert.DoesNotContain("123-456", File.ReadAllText(enc));
-        var listed = VaultManager.ListEncryptedFiles();
-        Assert.Single(listed);
-        Assert.Equal("rahasia.txt", VaultManager.DisplayName(listed[0]));
-        string back = _t.F("kembali.txt");
-        VaultManager.DecryptFile(enc, back);
-        Assert.Equal("Nomor rekening 123-456", File.ReadAllText(back));
+            string secret = _t.F("rahasia.txt");
+            File.WriteAllText(secret, "Nomor rekening 123-456");
+            string enc = VaultManager.EncryptFile(vault, secret);
+            Assert.StartsWith(AppStorage.VaultDir, enc);
+            Assert.DoesNotContain("123-456", File.ReadAllText(enc));
+            var listed = VaultManager.ListEncryptedFiles();
+            Assert.Single(listed);
+            Assert.Equal("rahasia.txt", VaultManager.DisplayName(listed[0]));
+            string back = _t.F("kembali.txt");
+            VaultManager.DecryptFile(vault, enc, back);
+            Assert.Equal("Nomor rekening 123-456", File.ReadAllText(back));
 
-        // berkas brankas yang dirusak ditolak (AES-GCM terautentikasi)
-        var bytes = File.ReadAllBytes(enc); bytes[^5] ^= 0xFF; File.WriteAllBytes(enc, bytes);
-        Assert.ThrowsAny<Exception>(() => VaultManager.DecryptFile(enc, _t.F("rusak.txt")));
+            // berkas brankas yang dirusak ditolak (AES-GCM terautentikasi)
+            var bytes = File.ReadAllBytes(enc); bytes[^5] ^= 0xFF; File.WriteAllBytes(enc, bytes);
+            Assert.ThrowsAny<Exception>(() => VaultManager.DecryptFile(vault, enc, _t.F("rusak.txt")));
+        }
+        finally { VaultManager.IterationsOverride = 0; }
     }
 
     [Fact]

@@ -19,12 +19,12 @@ namespace DepupOfficeDesktop.Controls
         private static readonly Dictionary<string, GraphicsPath[]> Cache = new();
         private static readonly object Gate = new();
 
-        public static bool Has(string name) => Data.ContainsKey(name);
+        public static bool Has(string name) => Data.ContainsKey(name) || Extra.ContainsKey(name);
 
         /// <summary>Gambar ikon <paramref name="name"/> (tanpa awalan ic_) pas di <paramref name="box"/>.</summary>
         public static void Draw(Graphics g, string name, RectangleF box, Color tint)
         {
-            if (!Data.TryGetValue(name, out var v)) return;
+            if (!Data.TryGetValue(name, out var v) && !Extra.TryGetValue(name, out v)) return;
             GraphicsPath[] paths;
             lock (Gate)
             {

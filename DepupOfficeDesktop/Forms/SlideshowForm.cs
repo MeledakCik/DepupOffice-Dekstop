@@ -41,7 +41,7 @@ namespace DepupOfficeDesktop.Forms
         {
             _document = document; _secure = secure; _title = title;
             _cur = Math.Clamp(start, 0, document.Count - 1);
-            Text = "Slideshow — " + title;
+            Text = "Peragaan slide — " + title;
             FormBorderStyle = FormBorderStyle.None;
             WindowState = FormWindowState.Maximized;
             BackColor = Color.Black;
@@ -261,7 +261,7 @@ namespace DepupOfficeDesktop.Forms
             var (ok, document) = Ui.Busy(owner, "Membuka presentasi…", _ => PagedDocument.Open(path).Document);
             using var source = document;
             if (!ok) return;
-            if (source is not { Count: > 0 }) { MessageBox.Show(owner, "Tidak ada slide/halaman yang bisa ditampilkan.", "Slideshow", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            if (source is not { Count: > 0 }) { Msg.Show(owner, "Tidak ada slide atau halaman yang bisa ditampilkan.", "Peragaan slide", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             using var f = new SlideshowForm(source, title ?? Path.GetFileName(path), secure: secure);
             f.ShowDialog(owner);
         }

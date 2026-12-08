@@ -1,18 +1,18 @@
-# 🚀 Depup Office Desktop v2.2.0 (Microsoft Visual Studio Edition)
+# 🚀 Depup Office Desktop v4.4.3 (Microsoft Visual Studio Edition)
 
-> **Depup Office Desktop v2.2.0 - FREE, 100% Offline, Zero Cloud Upload. Donasi sukarela via https://saweria.co/depupdonate (tidak membuka fitur premium, diproses di luar aplikasi)**
+> **Depup Office Desktop v4.4.3 - gratis. Berkas diproses di PC ini dan tidak diunggah; internet hanya dipakai untuk “Buka dari link” dan halaman kebijakan privasi. Donasi sukarela via https://saweria.co/depupdonate (tidak membuka fitur premium, diproses di luar aplikasi)**
 
-Hasil migrasi penuh aplikasi Android **DepupOffice v2.2.0** (`cloud.depup.office`) menjadi aplikasi desktop native Windows menggunakan **C# .NET 8.0 (Windows Forms + GDI+)** untuk **Microsoft Visual Studio 2022 / 2026**.
+Hasil migrasi aplikasi Android **DepupOffice** (`cloud.depup.office`) menjadi aplikasi desktop native Windows menggunakan **C# .NET 8.0 (Windows Forms + GDI+)** untuk **Microsoft Visual Studio 2022 / 2026**.
 
-Seluruh fitur utama versi Android dipertahankan **100% offline tanpa dependensi library/NuGet pihak ketiga** (*Zero External NuGet Dependencies*):
+Fitur utama versi Android dipertahankan dan berjalan di PC ini. Paket NuGet yang dipakai hanya dua paket resmi Microsoft: `Microsoft.EntityFrameworkCore.Sqlite` (riwayat berkas) dan `Microsoft.Web.WebView2` (pratinjau Word/Excel).
 
-* **Tanpa Internet / Zero Cloud Upload**: Semua pemrosesan dokumen, PDF, OCR, QR Code, TTS, dan enkripsi berjalan 100% lokal di PC.
-* **Privacy Policy Online & Offline Fallback**: Dilengkapi `PrivacyPolicyForm` berbasis `WebBrowser` bawaan .NET yang memuat `https://depupoffice-privacy.vercel.app/` saat online dan otomatis beralih (*fallback*) ke `Documents\DepupOffice\privacy.html` saat offline.
+* **Berkas tidak diunggah**: pemrosesan dokumen, PDF, OCR (mesin OCR bawaan Windows), QR Code, TTS, dan enkripsi berjalan di PC ini. Internet hanya dipakai untuk “Buka dari link” (setelah pengguna setuju) dan memuat versi terbaru kebijakan privasi.
+* **Privacy Policy Online & Offline Fallback**: Dilengkapi `PrivacyPolicyForm` berbasis `WebBrowser` bawaan .NET yang memuat `https://depupstudio.com/office/privacy-policy` saat online dan otomatis beralih (*fallback*) ke `Documents\DepupOffice\privacy.html` saat offline.
 * **Donasi Saweria & Kontak Resmi Compliant**: Seluruh tautan donasi, email, dan repositori dibuka di browser/aplikasi eksternal bawaan OS via `Process.Start`.
 * **Siap Buka & Build di Visual Studio**: Cukup buka `DepupOfficeDesktop.sln` di Microsoft Visual Studio dan tekan **F5** (`Start`).
 
 ### Tautan Resmi
-* **Privacy Policy:** https://depupoffice-privacy.vercel.app/
+* **Privacy Policy:** https://depupstudio.com/office/privacy-policy
 * **Donasi:** https://saweria.co/depupdonate
 * **Kontak:** depupdev@gmail.com
 * **Repo:** https://github.com/MeledakCik/DepupOffice
@@ -24,13 +24,13 @@ Seluruh fitur utama versi Android dipertahankan **100% offline tanpa dependensi 
 | Modul Android / Fitur | Modul Visual Studio (C# .NET 8) | Deskripsi Fitur yang Dimigrasikan |
 | :--- | :--- | :--- |
 | `MainActivity.kt` | `Forms/MainForm.cs` | Navigasi 4 menu utama (`Baca`, `Tools`, `Buat`, `Simpan`) + `MenuStrip` (`Simpan` & `Help`), item menu `Privacy Policy`, `Dukung Developer ❤`, `Kontak Developer`, dialog `About`, pencarian langsung, Drag-and-Drop PDF/Gambar, 12 Alat PDF & Dokumen, dan Manajer Folder `Documents\DepupOffice` |
-| `PrivacyPolicy` | `Forms/PrivacyPolicyForm.cs`, `Core/PrivacyManager.cs` & `privacy.html` | Jendela Privacy Policy dengan toolbar `← Back`, memakai `WebBrowser` bawaan .NET (`Zero NuGet`), memuat URL online dengan fallback offline otomatis, serta membuka link eksternal via `Process.Start` |
+| `PrivacyPolicy` | `Forms/PrivacyPolicyForm.cs`, `Core/PrivacyManager.cs` & `privacy.html` | Jendela Privacy Policy dengan toolbar `← Back`, memakai `WebBrowser` bawaan .NET, memuat URL online dengan fallback offline otomatis, serta membuka link eksternal via `Process.Start` |
 | `DocEditorActivity.kt` | `Forms/DocEditorForm.cs` | Editor dokumen Word (`.docx`) WYSIWYG per bagian (Judul Bab, Paragraf, Catatan), Bold/Italic/Align, Templat (`Surat Lamaran Kerja`, `CV Profesional`, `Kosong`), pengaturan kertas (`A4`, `Letter`, `F4`), margin, spasi, Voice Reader, Cetak, dan ekspor `.docx` + `.pdf` |
-| `SheetEditorActivity.kt` | `Forms/SheetEditorForm.cs` | Editor Spreadsheet Excel (`.xlsx` & `.csv`) dengan Formula Bar (`fx`), parser rumus rekursif (`=SUM`, `=AVERAGE`, `=MIN`, `=MAX`, `=COUNT`, `=ABS`, `=ROUND`, `=INT`, `A1:D5`), Templat (`Laporan Keuangan`, `Invoice`, `Presensi`), dan ekspor `.xlsx` + `.csv` + `.pdf` |
+| `SheetEditorActivity.kt` | `Forms/SheetEditorForm.cs` | Editor Spreadsheet Excel (`.xlsx` & `.csv`) dengan Formula Bar (`fx`), parser rumus rekursif (`=SUM`, `=AVERAGE`, `=MIN`, `=MAX`, `=COUNT`, `=ABS`, `=ROUND`, `=INT`, `A1:D5`), Templat (`Laporan Keuangan`, `Invoice`, `Presensi`), semua lembar kerja berkas (tab bawah: tambah, ganti nama, sembunyikan, hapus; `Ctrl+PgUp/PgDn`), Simpan (`Ctrl+S`) menimpa berkas yang sedang dibuka / Simpan Sebagai (`Ctrl+Shift+S`) ke `.xlsx` atau `.csv`. Rumus Excel yang belum dihitung editor (rujukan lembar lain, fungsi baru) disimpan kembali apa adanya; sebelum menimpa berkas berisi grafik, format angka, dan sejenisnya, editor menawarkan simpan sebagai salinan. PDF dibuat lewat **Cetak** atau **Office ke PDF** |
 | `ViewerActivity.kt` | `Forms/ViewerForm.cs` | Pembaca multi-format (`.pdf`, `.docx`, `.xlsx`, `.csv`, `.txt`, gambar) dengan **4 Tema Kertas Eye-Care** (`Siang`, `Malam #0F172A`, `Sepia #FBF0D9`, `Eye-Care Hijau #E2F0D9`), Zoom `50%–250%`, Bookmark, Tanda Tangan PDF, Voice Reader, dan Cetak |
-| `PdfAnnotateActivity.kt` | `Forms/PdfEditorForm.cs` | Edit teks, beri anotasi dengan pena dan stabilo, tambahkan gambar atau tanda tangan, lalu simpan salinan PDF. |
+| `PdfAnnotateActivity.kt` | `Forms/PdfEditorForm.cs` | Edit teks, beri anotasi dengan pena dan stabilo, tambahkan gambar atau tanda tangan, lalu simpan salinan PDF. Halaman asli tetap utuh (teks tajam dan bisa dicari, ukuran hampir tidak bertambah); hanya halaman dengan area yang ditutup (Tutup/Hapus, Edit Teks Asli) yang disimpan sebagai gambar agar isi di bawahnya benar-benar terhapus dari berkas. |
 | `CameraActivity.kt` & `ScanEditActivity.kt` | `Forms/ScanCameraForm.cs` & `Forms/ScanEditForm.cs` | Ambil foto dari webcam Windows atau impor gambar dengan **Pindai** (`Ctrl+Shift+S`). Atur urutan dan batas potong halaman, luruskan foto, tutup area sensitif, lalu ekspor PDF, Word, JPG, atau rincian struk ke Excel. |
-| `VaultActivity.kt` | `Forms/VaultForm.cs` & `Core/VaultManager.cs` | Brankas Pribadi Terenkripsi **AES-256-GCM** dengan autentikasi PIN 4–6 digit (`SHA-256` + salt) dan pembungkus kunci lokal `PBKDF2` |
+| `VaultActivity.kt` | `Forms/VaultForm.cs` & `Core/VaultManager.cs` | Brankas Pribadi Terenkripsi **AES-256-GCM**. Kunci master dibungkus PIN/kata sandi (`PBKDF2-SHA256`, 600.000 iterasi) dan Windows DPAPI, jadi hanya terbuka dengan PIN yang benar; ada jeda yang makin lama setelah 5 kali PIN salah |
 | `DocxWriter.kt` & `XlsxWriter.kt` | `Core/DocxWriter.cs` & `Core/XlsxWriter.cs` | Generator OpenXML `.docx` dan `.xlsx` murni (`System.IO.Compression.ZipArchive`) tanpa library pihak ketiga |
 | `OfficeReader.kt` | `Core/OfficeReader.cs` | Pembaca dokumen `.docx`, `.xlsx` (termasuk `sharedStrings.xml`), dan `.csv` tanpa library pihak ketiga |
 | `PdfWriter.kt`, `Pdf.kt`, `Export.kt` & `Ocr.kt` | `Core/PdfWriter.cs` & `Core/PdfEngine.cs` | Penulis biner **PDF 1.6** dengan stream gambar JPEG (`DCTDecode`), lapisan teks OCR, enkripsi password **AES-128 (`AESV2`)**, Gabung, Pisah, Kompres Target SSCASN/CPNS, Susun Halaman, Filter `ToDocument`, dan Ekstrak TTD Transparan |
@@ -40,10 +40,18 @@ Seluruh fitur utama versi Android dipertahankan **100% offline tanpa dependensi 
 
 ---
 
-## 🛡 Kebijakan Privasi & Kepatuhan Donasi (v2.2.0)
+## 🖥 Fitur Khusus Windows
 
-* **Pernyataan Resmi:** `Depup Office Desktop v2.2.0 - FREE, 100% Offline, Zero Cloud Upload. Donasi sukarela via https://saweria.co/depupdonate (tidak membuka fitur premium, diproses di luar aplikasi)`
-* **URL Privacy Policy Resmi:** `https://depupoffice-privacy.vercel.app/`
+* **Pemulihan otomatis** (`Core/Recovery.cs` & `Forms/AutoRecover.cs`): editor Word, Excel, dan Presentasi menyimpan salinan perubahan yang belum disimpan secara berkala (paling lambat 2 menit), terenkripsi DPAPI di `%LOCALAPPDATA%\DepupOfficeDesktop\Recovery`. Bila aplikasi tertutup mendadak, salinan itu ditawarkan saat aplikasi dibuka lagi. Berkas asli tidak disentuh. Bisa dimatikan di **Pengaturan → Sistem**.
+* **Buka berkas dari Explorer** (`Core/FileAssociations.cs` & `Core/SingleInstance.cs`): opsional, menambahkan Depup Office ke menu **Buka dengan** untuk `.pdf`, `.docx`, `.xlsx`, `.pptx`, dan `.csv`. Hanya berlaku untuk akun Windows ini dan tidak mengganti aplikasi bawaan. Berkas yang dibuka saat aplikasi sudah berjalan masuk ke jendela yang sama.
+* **EXE ke PDF** (`Core/ExeToPdf.cs`): mengambil PDF dari berkas `.exe` hasil "PDF to EXE" tanpa menjalankannya. Mengenali PDF yang disimpan apa adanya, yang disamarkan dengan kunci VaySoft, dan yang disamarkan dengan kunci XOR lain (kunci dipulihkan dari tabel xref, PDF 1.x maupun 2.0). Pemakaian pertama meminta pernyataan bahwa Anda berhak atas berkas tersebut.
+
+---
+
+## 🛡 Kebijakan Privasi & Kepatuhan Donasi (v4.4.3)
+
+* **Pernyataan Resmi:** `Depup Office Desktop v4.4.3 - gratis. Berkas diproses di PC ini dan tidak diunggah; internet hanya dipakai untuk "Buka dari link" dan halaman kebijakan privasi. Donasi sukarela via https://saweria.co/depupdonate (tidak membuka fitur premium, diproses di luar aplikasi)`
+* **URL Privacy Policy Resmi:** `https://depupstudio.com/office/privacy-policy`
 * **Fallback Offline Otomatis:** `Documents\DepupOffice\privacy.html` (dikonfigurasi di `DepupOfficeDesktop.csproj` dengan `CopyToOutputDirectory = PreserveNewest` dan otomatis dibuat oleh `PrivacyManager.EnsurePrivacyFileExists()`).
 * **Email Kontak Developer:** `depupdev@gmail.com`
 * **Link Donasi Resmi:** `https://saweria.co/depupdonate`
@@ -90,8 +98,8 @@ File siap pakai akan tersedia di `publish\DepupOffice.exe` beserta `publish\priv
 * **Folder Brankas Terenkripsi AES-256 (`VaultDir`):** `%LocalAppData%\DepupOfficeDesktop\vault`
 
 ## 📄 Lisensi
-FREE - 100% Offline. Donasi tidak membuka fitur premium.
+Gratis. Donasi tidak membuka fitur premium.
 
 ---
-*Dikembangkan oleh MeledakCik - 100% Native C# .NET 8.0, Zero External NuGet Dependencies*
+*Dikembangkan oleh MeledakCik - C# .NET 8.0 (Windows Forms)*
 

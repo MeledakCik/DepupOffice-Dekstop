@@ -83,7 +83,11 @@ namespace DepupOfficeDesktop.Controls
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            using (var bg = new SolidBrush(Parent?.BackColor ?? Theme.SURFACE)) e.Graphics.FillRectangle(bg, ClientRectangle);
+            // induk transparan (mis. grup di bilah alat): pakai warna latar pertama yang benar-benar terisi
+            Color c = Theme.SURFACE;
+            for (var p = Parent; p != null; p = p.Parent)
+                if (p.BackColor.A == 255) { c = p.BackColor; break; }
+            using (var bg = new SolidBrush(c)) e.Graphics.FillRectangle(bg, ClientRectangle);
         }
 
         protected override void OnPaint(PaintEventArgs e)

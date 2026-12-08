@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
@@ -14,6 +15,8 @@ namespace DepupOfficeDesktop.Forms
     public sealed class ViewerOptions
     {
         public bool Secure;
+        /// <summary>Teks label mode aman (null = label Dokumen Terlindungi).</summary>
+        public string? SecureLabel;
         public string? DisplayName;
         public bool AllowPrint = true, AllowCopy = true;
         /// <summary>Ekspor PDF asli dengan password guru/pemilik (null = tombol disembunyikan).</summary>
@@ -27,9 +30,9 @@ namespace DepupOfficeDesktop.Forms
 
     /// <summary>
     /// Porting dari ViewerActivity.kt:
-    /// Pembaca dokumen multi-format (.pdf, .docx, .xlsx, .pptx, .csv, .txt, gambar)
-    /// dengan 4 Tema Kertas Eye-Care (Siang, Malam, Sepia, Eye-Care Hijau), Zoom 50%-250%,
-    /// Penanda (Bookmark), Tanda Tangan Digital langsung ke PDF, Voice Reader, dan Cetak.
+    /// Pembaca dokumen multi-format (.pdf, .docx, .xlsx, .pptx, .csv, .txt, gambar) dengan satu bilah alat:
+    /// nomor halaman yang bisa diketik, zoom (pas lebar / pas halaman), 4 warna kertas (Siang, Malam, Sepia, Hijau lembut),
+    /// penanda, bacakan, cetak, tanda tangan PDF, dan tombol Edit di tempat yang sama untuk semua jenis berkas.
     /// </summary>
     public class ViewerForm : Form
     {
@@ -48,7 +51,7 @@ namespace DepupOfficeDesktop.Forms
         private bool _closing;
         private Label? _pageMessage;
         private Button? _unlockButton;
-        private readonly List<Button> _pageActions = new();
+        private readonly List<Control> _pageActions = new();
         private int PageCount => _pagedDocument?.Count ?? 0;
         private OfficeReader.Sheet? _spreadsheet;
         private DateTime _spreadsheetModified;
@@ -57,15 +60,23 @@ namespace DepupOfficeDesktop.Forms
         private int _paperTheme = 0; // 0 = Siang, 1 = Malam, 2 = Sepia, 3 = Eye-Care Hijau
         private bool _marked = false;
 
-        private Label _counterPill = null!;
-        private Label _modeLabel = null!;
-        private Label _zoomLabel = null!;
-        private Button _btnBookmark = null!;
-        private Button _btnTheme = null!;
-        private Button _previousPage = null!;
-        private Button _nextPage = null!;
-        private Panel _stagePanel = null!;
+        private ToolbarStrip _bar = null!;
         private Label _lblName = null!;
+        private Label _subLabel = null!;
+        private Label _zoomLabel = null!;
+        private TextBox _pageBox = null!;
+        private Label _pageTotal = null!;
+        private IconButton _btnBookmark = null!;
+        private IconButton _btnTheme = null!;
+        private IconButton _previousPage = null!;
+        private IconButton _nextPage = null!;
+        private IconButton _moreButton = null!;
+        private ToolbarStrip.Item _pageItem = null!, _fitWidthItem = null!, _fitPageItem = null!, _themeItem = null!,
+            _bookmarkItem = null!, _printItem = null!, _showItem = null!;
+        private Panel _stagePanel = null!;
+        private readonly ToolTip _tips = new() { ShowAlways = true };
+        private bool _officeReady;
+        private float _imageAspect;
 
         private static int S(int px) => Theme.S(px);
 
@@ -85,7 +96,7 @@ namespace DepupOfficeDesktop.Forms
             _zoom = Math.Clamp(AppStorage.Config.PdfDefaultZoom, 0.5f, 2.5f);
             _marked = AppStorage.IsBookmarked(_filePath);
 
-            Text = $"{_fileName} — Depup Office Reader";
+            Text = $"{_fileName} — Reader — {Theme.AppName}";
             Size = new Size(1040, 780);
             MinimumSize = new Size(780, 560);
             StartPosition = FormStartPosition.CenterParent;
@@ -157,172 +168,140 @@ namespace DepupOfficeDesktop.Forms
 
         private void BuildUi()
         {
-            // ---- Baris 1: tombol kembali + nama berkas ----
-            var header = new Panel { Dock = DockStyle.Top, Height = S(66), BackColor = Theme.SURFACE };
+            // ---- Satu bilah alat: kembali · nama berkas | halaman | zoom | alat baca | Lainnya · Edit ----
+            _bar = new ToolbarStrip();
+            _bar.Lead = Tool("back", "Kembali (Esc)", Close);
 
-            var btnBack = Theme.CreateButton("←  Kembali", false, Theme.TEXT, S(42), S(122));
-            btnBack.Location = new Point(S(14), S(12));
-            btnBack.Click += (s, e) => Close();
-            header.Controls.Add(btnBack);
-
-            int nameLeft = S(150);
+            var title = new Panel { Height = S(44), BackColor = Color.Transparent };
             _lblName = new Label
             {
-                Text = _fileName,
-                Font = Theme.FontHead(12.5f),
-                ForeColor = Theme.TEXT,
-                AutoSize = false,
-                AutoEllipsis = true,
-                Location = new Point(nameLeft, S(8)),
-                Size = new Size(S(300), S(28))
+                Text = _fileName, Font = Theme.FontHead(11.5f), ForeColor = Theme.TEXT, AutoEllipsis = true, UseMnemonic = false,
+                Location = new Point(0, S(1)), Height = S(24)
             };
-            header.Controls.Add(_lblName);
-
-            _counterPill = new Label
+            _subLabel = new Label
             {
-                Text = _isPptx ? "Presentasi" : "Dokumen",
-                Font = Theme.FontLabel(9f),
-                ForeColor = Theme.ACCENT_LIGHT,
-                BackColor = Theme.BLUE_BG,
-                AutoSize = true,
-                Padding = new Padding(S(8), S(3), S(8), S(3)),
-                Location = new Point(nameLeft, S(37))
+                Text = KindName(), Font = Theme.FontBody(9f), ForeColor = Theme.MUTED, AutoEllipsis = true, UseMnemonic = false,
+                Location = new Point(0, S(25)), Height = S(19)
             };
-            header.Controls.Add(_counterPill);
-            header.Resize += (s, e) => _lblName.Width = Math.Max(S(120), header.ClientSize.Width - nameLeft - S(16));
+            title.Controls.AddRange(new Control[] { _lblName, _subLabel });
+            title.Resize += (s, e) => _lblName.Width = _subLabel.Width = title.ClientSize.Width;
+            _tips.SetToolTip(_lblName, _fileName);
+            _bar.Title = title;
 
-            // ---- Baris 2: tombol aksi (membungkus ke baris baru bila sempit) ----
-            var actions = new FlowLayoutPanel
+            bool paged = _isPdf || _isPptx;
+            string unit = _isPptx ? "slide" : "halaman";
+
+            // Halaman: ‹ [ 3 ] / 12 ›  (nomor bisa diketik, Enter untuk lompat)
+            _previousPage = Tool("up", $"{(_isPptx ? "Slide" : "Halaman")} sebelumnya (Page Up)", () => _pagedCanvas?.StepPage(-1));
+            _nextPage = Tool("down", $"{(_isPptx ? "Slide" : "Halaman")} berikutnya (Page Down)", () => _pagedCanvas?.StepPage(1));
+            _previousPage.Enabled = _nextPage.Enabled = false;
+            _pageBox = new TextBox
             {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = true,
-                BackColor = Theme.SURFACE,
-                Padding = new Padding(S(10), 0, S(10), S(8))
+                BorderStyle = BorderStyle.None, TextAlign = HorizontalAlignment.Center, Font = Theme.FontLabel(10f),
+                BackColor = Theme.SURFACE, ForeColor = Theme.TEXT, Width = S(38), Text = "1", MaxLength = 5,
+                AccessibleName = $"Nomor {unit}"
             };
-            Button Act(string text, bool filled, Color col, Action click)
+            var pageField = new FieldCapsule { Size = new Size(S(54), S(32)), Fill = Theme.SURFACE };
+            pageField.Controls.Add(_pageBox);
+            _pageBox.Location = new Point((pageField.Width - _pageBox.Width) / 2, (pageField.Height - _pageBox.Height) / 2);
+            _pageBox.KeyPress += (s, e) => { if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar)) e.Handled = true; };
+            _pageBox.KeyDown += (s, e) =>
             {
-                var b = Theme.CreateButton(text, filled, col, S(40));
-                b.Margin = new Padding(S(4), S(2), S(4), S(2));
-                b.Click += (s, e) => click();
-                return b;
-            }
-
-            _btnTheme = Act(GetThemeButtonText(), false, Theme.INDIGO, () =>
-            {
-                _paperTheme = (_paperTheme + 1) % 4;
-                AppStorage.Config.PdfReaderTheme = _paperTheme;
-                AppStorage.SaveConfig();
-                _btnTheme.Text = GetThemeButtonText();
-                RenderStage();
-            });
-            _btnBookmark = Act(_marked ? "★ Ditandai" : "☆ Tandai", _marked, Theme.ACCENT, async () =>
-            {
-                _btnBookmark.Enabled = false;
-                try
-                {
-                    _marked = _opt.BookmarkChanged == null ? !_marked : await _opt.BookmarkChanged(_filePath, !_marked);
-                    AppStorage.SetBookmark(_filePath, _marked);
-                    if (IsDisposed) return;
-                    _btnBookmark.Text = _marked ? "★ Ditandai" : "☆ Tandai";
-                    _btnBookmark.BackColor = _marked ? Theme.ACCENT : Theme.BLUE_BG;
-                    _btnBookmark.ForeColor = _marked ? Color.White : Theme.ACCENT_LIGHT;
-                }
-                catch (Exception ex) { if (!IsDisposed) Ui.ShowError(DlgOwner, ex); }
-                finally { if (!IsDisposed) _btnBookmark.Enabled = true; }
-            });
-            var btnVoice = Act("🔊 Voice Reader", false, Theme.TEAL, StartVoiceReader);
-            var btnPrint = Act("🖨️ Cetak", false, Theme.ACCENT, PrintCurrentDocument);
-            var btnSign = Act("✍️ Tanda Tangan PDF", false, Theme.TEAL, ShowSignDialog);
-            btnSign.Visible = _isPdf;
-            var btnEdit = Act("✏️ Edit PDF", true, Theme.ACCENT, EditThisPdf);
-            btnEdit.Visible = _isPdf;
-            var btnShow = Act("▶ Slideshow", false, Theme.INDIGO, StartSlideshow);
-            btnShow.Visible = _isPdf || _isPptx;
-            var btnEditSlides = Act("✏️ Edit Presentasi", true, Theme.ACCENT, EditThisPresentation);
-            btnEditSlides.Visible = _isPptx && !_opt.Secure;
-            var btnSlidesPdf = Act("Ekspor PDF…", false, Theme.RED, ExportSlidesToPdf);
-            btnSlidesPdf.Visible = _isPptx && !_opt.Secure;
-            Button? btnMore = null;
-            btnMore = Act("⋮ Lainnya", false, Theme.TEXT, () => ShowMoreMenu(btnMore!));
-            btnMore.Visible = !_isPptx;
-            if (_isPdf || _isPptx)
-            {
-                _pageActions.AddRange(new[] { btnVoice, btnPrint, btnShow, btnEdit, btnEditSlides, btnSign, btnMore, btnSlidesPdf });
-                foreach (var button in _pageActions) button.Enabled = false;
-            }
-            actions.Controls.AddRange(new Control[] { _btnTheme, _btnBookmark, btnVoice, btnPrint, btnShow, btnEdit, btnEditSlides, btnSign, btnSlidesPdf, btnMore });
-            if (_opt.Secure)
-            {
-                // Dokumen Terlindungi: tanpa sunting/tanda tangan/ekspor; cetak & baca-lantang mengikuti izin dokumen.
-                btnEdit.Visible = btnSign.Visible = btnMore.Visible = _btnBookmark.Visible = false;
-                btnPrint.Visible = _opt.AllowPrint;
-                btnVoice.Visible = _opt.AllowCopy;
-                if (_opt.ExportOriginal != null)
-                    actions.Controls.Add(Act("🔑 Ekspor PDF Asli", false, Theme.RED, () => _opt.ExportOriginal(DlgOwner)));
-                if (_opt.ForgetAccessCode != null)
-                    actions.Controls.Add(Act("Lupakan kode akses", false, Theme.TEXT, () => _opt.ForgetAccessCode(DlgOwner)));
-                var secPill = new Label
-                {
-                    Text = "🔒 Dokumen Terlindungi • tangkapan & rekam layar diblokir" + (_opt.AllowCopy ? "" : " • salin dinonaktifkan") + (_opt.AllowPrint ? "" : " • cetak dinonaktifkan"),
-                    Font = Theme.FontLabel(9f), ForeColor = Theme.RED, BackColor = Theme.RED_BG, AutoSize = true,
-                    Padding = new Padding(S(8), S(3), S(8), S(3)), Margin = new Padding(S(8), S(10), S(4), S(2))
-                };
-                actions.Controls.Add(secPill);
-            }
-
-            // ---- Baris 3: status tema/zoom + navigasi halaman ----
-            var statusBar = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = true,
-                BackColor = Theme.BG,
-                Padding = new Padding(S(14), S(6), S(14), S(6))
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                if (int.TryParse(_pageBox.Text, out int p) && PageCount > 0) GoToPage(Math.Clamp(p, 1, PageCount) - 1);
+                _pagedCanvas?.Focus();
+                UpdatePageIndicator();
             };
-
-            _modeLabel = new Label
+            _pageBox.Enter += (s, e) => BeginInvoke(new Action(() => { if (!_pageBox.IsDisposed) _pageBox.SelectAll(); }));
+            _pageBox.Leave += (s, e) => _pageBox.Text = (_curPage + 1).ToString(CultureInfo.InvariantCulture);
+            _tips.SetToolTip(_pageBox, $"Ketik nomor {unit} lalu tekan Enter (Ctrl+G)");
+            _pageTotal = new Label
             {
-                Text = $"● Tema: {GetThemeName()} • Zoom {(int)(_zoom * 100)}%",
-                Font = Theme.FontLabel(9.5f),
-                ForeColor = Theme.ACCENT_LIGHT,
-                AutoSize = true,
-                Margin = new Padding(0, S(9), S(18), 0)
+                AutoSize = false, Size = new Size(S(40), S(32)), TextAlign = ContentAlignment.MiddleLeft, Font = Theme.FontBody(10f),
+                ForeColor = Theme.MUTED, Text = "/ –", Padding = new Padding(S(4), 0, 0, 0), UseMnemonic = false
             };
-            statusBar.Controls.Add(_modeLabel);
+            _pageItem = _bar.Add(ToolbarStrip.Group(_previousPage, pageField, _pageTotal, _nextPage), 70);
+            _pageItem.Shown = paged;
 
-            Button Nav(string text, Color col, Action click)
-            {
-                var b = Theme.CreateButton(text, false, col, S(34));
-                b.Margin = new Padding(S(3), S(2), S(3), S(2));
-                b.Click += (s, e) => click();
-                return b;
-            }
-
+            // Zoom: − [100%] +   (klik persentase = pilihan ukuran)
+            var zoomOut = Tool("zoom_out", "Perkecil (Ctrl −)", () => SetZoom(StepZoom(-1)));
+            var zoomIn = Tool("zoom_in", "Perbesar (Ctrl +)", () => SetZoom(StepZoom(+1)));
             _zoomLabel = new Label
             {
-                Text = $"{(int)(_zoom * 100)}%",
-                Font = Theme.FontLabel(9.5f),
-                ForeColor = Theme.TEXT,
-                AutoSize = true,
-                Margin = new Padding(S(6), S(9), S(6), 0)
+                AutoSize = false, Size = new Size(S(54), S(32)), TextAlign = ContentAlignment.MiddleCenter, Font = Theme.FontLabel(10f),
+                ForeColor = Theme.TEXT, Cursor = Cursors.Hand, UseMnemonic = false, AccessibleRole = AccessibleRole.ButtonDropDown,
+                AccessibleName = "Ukuran tampilan"
             };
+            _zoomLabel.Click += (s, e) => ShowZoomMenu(_zoomLabel);
+            _tips.SetToolTip(_zoomLabel, "Pilih ukuran tampilan (Ctrl 0 = 100%)");
+            UpdateZoomLabels();
+            _bar.Add(ToolbarStrip.Group(zoomOut, _zoomLabel, zoomIn), 60, separatorBefore: paged);
+            bool image = _mime.StartsWith("image/");
+            _fitWidthItem = _bar.Add(Tool("fit_width", "Pas lebar", () => FitTo(page: false)), 30, menuText: "Pas lebar", menuIcon: "fit_width", menuAction: () => FitTo(page: false));
+            _fitPageItem = _bar.Add(Tool("fit_page", "Pas satu halaman", () => FitTo(page: true)), 29, menuText: "Pas satu halaman", menuIcon: "fit_page", menuAction: () => FitTo(page: true));
+            _fitWidthItem.Shown = paged || image || UseWebOffice;
+            _fitPageItem.Shown = paged || image;
 
-            _previousPage = Nav("↑ Sebelumnya", Theme.ACCENT, () => _pagedCanvas?.StepPage(-1));
-            _nextPage = Nav("↓ Berikutnya", Theme.ACCENT, () => _pagedCanvas?.StepPage(1));
-            _previousPage.Visible = _nextPage.Visible = _isPdf || _isPptx;
-            _previousPage.Enabled = _nextPage.Enabled = false;
-            statusBar.Controls.AddRange(new Control[]
+            // Alat baca
+            _btnTheme = Tool("palette", "", () => ShowThemeMenu(_btnTheme));
+            _themeItem = _bar.Add(_btnTheme, 55, separatorBefore: true);
+            UpdateThemeButton();
+            _btnBookmark = Tool("bookmark_off", "", ToggleBookmark);
+            _bookmarkItem = _bar.Add(_btnBookmark, 40, menuText: "", menuIcon: "bookmark", menuAction: ToggleBookmark);
+            UpdateBookmarkButton();
+            var voiceItem = _bar.Add(Tool("volume", "Bacakan", StartVoiceReader), 35, menuText: "Bacakan", menuIcon: "volume", menuAction: StartVoiceReader);
+            _printItem = _bar.Add(Tool("print", "Cetak (Ctrl+P)", PrintCurrentDocument), 58, menuText: "Cetak", menuIcon: "print", menuAction: PrintCurrentDocument);
+            _showItem = _bar.Add(Tool("play", "Putar presentasi (F5)", StartSlideshow), 34, menuText: "Putar presentasi", menuIcon: "play", menuAction: StartSlideshow);
+            _showItem.Shown = paged;
+            var signItem = _bar.Add(Tool("sign", "Tanda tangan", ShowSignDialog), 45, menuText: "Tanda tangan…", menuIcon: "sign", menuAction: ShowSignDialog);
+            signItem.Shown = _isPdf;
+            _moreButton = Tool("more", "Lainnya", () => ShowMoreMenu(_moreButton));
+            var moreItem = _bar.Add(_moreButton, ToolbarStrip.Pinned);
+
+            // Edit: tombol utama, selalu di ujung kanan untuk jenis berkas apa pun yang bisa disunting
+            Control? editButton = null;
+            if (EditAction() is { } edit)
             {
-                _previousPage, _nextPage,
-                Nav("−  Zoom", Theme.TEXT, () => SetZoom(_zoom - 0.25f)),
-                _zoomLabel,
-                Nav("+  Zoom", Theme.TEXT, () => SetZoom(_zoom + 0.25f))
-            });
+                var b = Theme.CreateButton(edit.Label, true, Theme.ACCENT, S(38));
+                b.Margin = Padding.Empty;
+                b.Width = TextRenderer.MeasureText(edit.Label, b.Font).Width + S(36);
+                b.Click += (s, e) => edit.Run();
+                _tips.SetToolTip(b, edit.Tip);
+                _bar.Add(b, ToolbarStrip.Pinned, separatorBefore: true).Shown = !_opt.Secure;
+                editButton = b;
+            }
+
+            if (paged)
+            {
+                _pageActions.AddRange(new[] { voiceItem.Control, _printItem.Control, _showItem.Control, signItem.Control, _moreButton });
+                if (editButton != null) _pageActions.Add(editButton);
+                foreach (var c in _pageActions) c.Enabled = false;
+            }
+
+            Panel? secureStrip = null;
+            if (_opt.Secure)
+            {
+                // Dokumen Terlindungi: tanpa sunting/tanda tangan/ekspor; cetak & baca lantang mengikuti izin dokumen.
+                signItem.Shown = _bookmarkItem.Shown = false;
+                _printItem.Shown = _opt.AllowPrint;
+                voiceItem.Shown = _opt.AllowCopy;
+                moreItem.Shown = _opt.ExportOriginal != null || _opt.ForgetAccessCode != null;
+                string label = (_opt.SecureLabel ?? "Dokumen Terlindungi · tangkapan & rekam layar diblokir" +
+                                (_opt.AllowCopy ? "" : " · salin dinonaktifkan") + (_opt.AllowPrint ? "" : " · cetak dinonaktifkan"))
+                               .Replace("🔒", "").Replace(" • ", " · ").Trim();
+                secureStrip = new Panel { Dock = DockStyle.Top, Height = S(34), BackColor = Theme.RED_BG };
+                int ic = S(16);
+                var lockIcon = new IconGlyph("lock", Theme.RED) { Size = new Size(ic, ic), Location = new Point(S(18), (S(34) - ic) / 2) };
+                var lockText = new Label
+                {
+                    Text = label, AutoSize = false, AutoEllipsis = true, Location = new Point(S(42), 0), Height = S(34),
+                    Font = Theme.FontLabel(9f), ForeColor = Theme.RED, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false
+                };
+                secureStrip.Resize += (s, e) => lockText.Width = Math.Max(S(40), secureStrip.ClientSize.Width - lockText.Left - S(12));
+                _tips.SetToolTip(lockText, label);
+                secureStrip.Controls.AddRange(new Control[] { lockIcon, lockText });
+            }
 
             _stagePanel = new Panel
             {
@@ -334,26 +313,198 @@ namespace DepupOfficeDesktop.Forms
 
             // Urutan penambahan: yang paling akhir ditambahkan menempel paling atas.
             Controls.Add(_stagePanel);
-            Controls.Add(statusBar);
-            Controls.Add(actions);
-            Controls.Add(header);
+            if (secureStrip != null) Controls.Add(secureStrip);
+            Controls.Add(_bar);
         }
 
-        private string GetThemeName() => _paperTheme switch
+        /// <summary>Tombol ikon bilah alat; label = tooltip dan nama untuk pembaca layar.</summary>
+        private IconButton Tool(string icon, string label, Action click)
         {
-            1 => "Malam (#0F172A)",
-            2 => "Sepia (#FBF0D9)",
-            3 => "Eye-Care Hijau (#E2F0D9)",
-            _ => "Siang (#FFFFFF)"
+            var b = new IconButton(icon, Theme.TEXT, label, 20) { Size = new Size(S(38), S(38)) };
+            b.Click += (s, e) => { if (b.Enabled) click(); };
+            if (label.Length > 0) _tips.SetToolTip(b, label);
+            return b;
+        }
+
+        private string KindName()
+        {
+            if (_isPdf) return "PDF";
+            if (_isPptx) return "Presentasi";
+            if (_mime == AppStorage.MIME_DOCX) return "Dokumen Word";
+            if (_mime == AppStorage.MIME_XLSX) return "Spreadsheet Excel";
+            if (_mime == "text/csv") return "Tabel CSV";
+            if (_mime.StartsWith("image/")) return "Gambar " + Path.GetExtension(_fileName).TrimStart('.').ToUpperInvariant();
+            return "Teks";
+        }
+
+        // ---------- Warna kertas ----------
+        private static Color PaperSwatch(int t) => t switch
+        {
+            1 => Theme.NIGHT_BG,
+            2 => Theme.SEPIA_BG,
+            3 => Theme.EYECARE_GREEN_BG,
+            _ => Color.White
         };
 
-        private string GetThemeButtonText() => _paperTheme switch
+        private void UpdateThemeButton()
         {
-            1 => "🌙 Malam",
-            2 => "📜 Sepia",
-            3 => "🌿 Eye-Care",
-            _ => "☀️ Siang"
-        };
+            string tip = $"Warna kertas: {Theme.ReaderThemeName(_paperTheme)}";
+            Color ink = _paperTheme switch { 1 => Theme.INDIGO, 2 => Theme.AMBER, 3 => Theme.TEAL, _ => Theme.TEXT };
+            _btnTheme.SetIcon("palette", ink, tip);
+            _tips.SetToolTip(_btnTheme, tip);
+        }
+
+        private void AddThemeItems(ToolStripItemCollection items, List<Image> owned)
+        {
+            for (int t = 0; t < 4; t++)
+            {
+                int theme = t;
+                var swatch = new Bitmap(S(16), S(16));
+                using (var g = Graphics.FromImage(swatch))
+                {
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using var fill = new SolidBrush(PaperSwatch(t));
+                    using var edge = new Pen(Theme.LINE_STRONG);
+                    g.FillEllipse(fill, 1, 1, swatch.Width - 3, swatch.Height - 3);
+                    g.DrawEllipse(edge, 1, 1, swatch.Width - 3, swatch.Height - 3);
+                }
+                owned.Add(swatch);
+                var it = new ToolStripMenuItem(Theme.ReaderThemeName(t), swatch) { Checked = _paperTheme == t };
+                it.Click += (s, e) => SetPaperTheme(theme);
+                items.Add(it);
+            }
+        }
+
+        private void ShowThemeMenu(Control anchor)
+        {
+            var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
+            var owned = new List<Image>();
+            m.Items.Add(new ToolStripLabel("Warna kertas") { ForeColor = Theme.MUTED, Font = Theme.FontLabel(9f) });
+            AddThemeItems(m.Items, owned);
+            ShowMenu(m, anchor, owned);
+        }
+
+        private void SetPaperTheme(int t)
+        {
+            if (t == _paperTheme) return;
+            _paperTheme = t;
+            AppStorage.Config.PdfReaderTheme = t;
+            AppStorage.SaveConfig();
+            UpdateThemeButton();
+            RenderStage();
+        }
+
+        /// <summary>Tampilkan menu di bawah <paramref name="anchor"/> (rata kanan bila tombolnya di sisi kanan) lalu buang setelah ditutup.</summary>
+        private void ShowMenu(ContextMenuStrip m, Control anchor, List<Image>? owned = null)
+        {
+            m.Closed += (s, e) => BeginInvoke(new Action(() =>
+            {
+                m.Dispose();
+                if (owned != null) foreach (var i in owned) i.Dispose();
+            }));
+            bool rightSide = anchor.PointToScreen(Point.Empty).X > PointToScreen(Point.Empty).X + Width / 2;
+            if (rightSide) m.Show(anchor, new Point(anchor.Width, anchor.Height + S(2)), ToolStripDropDownDirection.BelowLeft);
+            else m.Show(anchor, new Point(0, anchor.Height + S(2)));
+        }
+
+        // ---------- Penanda ----------
+        private async void ToggleBookmark()
+        {
+            if (!_btnBookmark.Enabled) return;
+            _btnBookmark.Enabled = false;
+            try
+            {
+                _marked = _opt.BookmarkChanged == null ? !_marked : await _opt.BookmarkChanged(_filePath, !_marked);
+                AppStorage.SetBookmark(_filePath, _marked);
+                if (IsDisposed) return;
+                UpdateBookmarkButton();
+                Theme.Toast(DlgOwner, _marked ? "Dokumen ditandai" : "Tanda dihapus");
+            }
+            catch (Exception ex) { if (!IsDisposed) Ui.ShowError(DlgOwner, ex); }
+            finally { if (!IsDisposed) _btnBookmark.Enabled = true; }
+        }
+
+        private void UpdateBookmarkButton()
+        {
+            string tip = _marked ? "Hapus tanda" : "Tandai dokumen";
+            _btnBookmark.SetIcon(_marked ? "bookmark" : "bookmark_off", _marked ? Theme.ACCENT_LIGHT : Theme.TEXT, tip);
+            _btnBookmark.Fill = _marked ? Theme.BLUE_BG : null;
+            _tips.SetToolTip(_btnBookmark, tip);
+            _bookmarkItem.MenuText = tip;
+        }
+
+        // ---------- Edit & ekspor (satu tempat untuk semua jenis berkas) ----------
+        private (string Label, string Tip, Action Run)? EditAction()
+        {
+            if (_isPdf) return ("Edit PDF", "Ubah teks, tambah gambar atau tanda tangan, tutup bagian rahasia", EditThisPdf);
+            if (_isPptx) return ("Edit presentasi", "Buka di Editor Presentasi", EditThisPresentation);
+            if (_mime == AppStorage.MIME_DOCX) return ("Edit dokumen", "Buka di Editor Word", () => EditOffice(word: true));
+            if (IsSpreadsheet) return ("Edit spreadsheet", "Buka di Editor Spreadsheet", () => EditOffice(word: false));
+            return null;
+        }
+
+        private void EditOffice(bool word)
+        {
+            var before = File.Exists(_filePath) ? File.GetLastWriteTimeUtc(_filePath) : default;
+            if (word) { using var ed = new DocEditorForm(_filePath); ed.ShowDialog(DlgOwner); }
+            else { using var ed = new SheetEditorForm(_filePath); ed.ShowDialog(DlgOwner); }
+            if (IsDisposed || !File.Exists(_filePath) || File.GetLastWriteTimeUtc(_filePath) == before) return;
+            // berkas disimpan di editor → tampilkan versi terbaru
+            if (WebStageActive) BeginInvoke(new Action(ReloadOfficeStage));
+            else RenderStage();
+        }
+
+        private Action? ExportPdfAction()
+        {
+            if (_opt.Secure) return null;
+            if (_isPptx) return ExportSlidesToPdf;
+            if (UseWebOffice) return () => _ = ExportOfficeToPdfAsync();
+            if (_mime == AppStorage.MIME_DOCX) return ExportDocxTextToPdf;
+            return null;
+        }
+
+        private void ExportDocxTextToPdf()
+        {
+            string? path = PickPdfExportPath();
+            if (path == null) return;
+            string text = string.Join("\n\n", OfficeReader.ReadDocx(_filePath).Select(p => p.Text));
+            if (Ui.Busy(DlgOwner, "Membuat PDF…", _ => PdfEngine.TextToPdf(text, path)))
+                RecordPdfExport(path);
+        }
+
+        // ---------- Pintasan keyboard Reader ----------
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            switch (keyData)
+            {
+                case Keys.Control | Keys.P:
+                    if (_printItem.Shown && _printItem.Control.Enabled) PrintCurrentDocument();
+                    return true;
+                case Keys.Control | Keys.Oemplus:
+                case Keys.Control | Keys.Shift | Keys.Oemplus:
+                case Keys.Control | Keys.Add:
+                    SetZoom(StepZoom(+1));
+                    return true;
+                case Keys.Control | Keys.OemMinus:
+                case Keys.Control | Keys.Subtract:
+                    SetZoom(StepZoom(-1));
+                    return true;
+                case Keys.Control | Keys.D0:
+                case Keys.Control | Keys.NumPad0:
+                    SetZoom(1f);
+                    return true;
+                case Keys.Control | Keys.G:
+                    if (_pageItem.OnBar && PageCount > 0) { _pageBox.Focus(); _pageBox.SelectAll(); return true; }
+                    break;
+                case Keys.F5:
+                    if (_showItem.Shown && _showItem.Control.Enabled) { StartSlideshow(); return true; }
+                    break;
+                case Keys.Escape:
+                    if (_pageBox.Focused) { _pagedCanvas?.Focus(); return true; }
+                    break;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
 
         private Color GetPaperBackColor() => _paperTheme switch
         {
@@ -365,12 +516,25 @@ namespace DepupOfficeDesktop.Forms
 
         private Color GetPaperForeColor() => _paperTheme == 1 ? Color.White : Theme.PAPER_INK;
 
+        private static readonly float[] ZoomSteps = { 0.25f, 0.33f, 0.5f, 0.67f, 0.75f, 0.8f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f };
+
+        /// <summary>Langkah zoom berikutnya seperti di browser (…, 90%, 100%, 110%, 125%, …).</summary>
+        private float StepZoom(int dir)
+        {
+            if (dir > 0)
+            {
+                foreach (var z in ZoomSteps) if (z > _zoom + 0.005f) return z;
+                return ZoomSteps[^1];
+            }
+            for (int i = ZoomSteps.Length - 1; i >= 0; i--) if (ZoomSteps[i] < _zoom - 0.005f) return ZoomSteps[i];
+            return ZoomSteps[0];
+        }
+
         private void SetZoom(float z)
         {
             _zoom = Math.Clamp(z, 0.25f, 4f);
-            UpdateZoomLabels();
-            if (WebStageActive) { _office!.Zoom = _zoom; return; }   // Word/Excel: zoom halus tanpa membangun ulang
-            _zoom = Math.Clamp(_zoom, 0.5f, 2.5f);
+            if (WebStageActive) { UpdateZoomLabels(); _office!.Zoom = _zoom; return; }   // Word/Excel: zoom halus tanpa membangun ulang
+            _zoom = Math.Clamp(_zoom, _isPdf || _isPptx || _mime.StartsWith("image/") ? 0.25f : 0.5f, _isPdf || _isPptx ? 3f : 2.5f);
             UpdateZoomLabels();
             RenderStage();
         }
@@ -378,7 +542,49 @@ namespace DepupOfficeDesktop.Forms
         private void UpdateZoomLabels()
         {
             _zoomLabel.Text = $"{(int)Math.Round(_zoom * 100)}%";
-            _modeLabel.Text = $"● Tema: {GetThemeName()} • Zoom {(int)Math.Round(_zoom * 100)}%";
+        }
+
+        private void ShowZoomMenu(Control anchor)
+        {
+            var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
+            foreach (int pct in new[] { 50, 75, 100, 125, 150, 200 })
+            {
+                var item = new ToolStripMenuItem($"{pct}%") { Checked = Math.Abs(_zoom * 100 - pct) < 0.5f };
+                item.Click += (s, e) => SetZoom(pct / 100f);
+                m.Items.Add(item);
+            }
+            if (_fitWidthItem.Shown)
+            {
+                m.Items.Add(new ToolStripSeparator());
+                m.Items.Add("Pas lebar", null, (s, e) => FitTo(page: false));
+            }
+            if (_fitPageItem.Shown) m.Items.Add("Pas satu halaman", null, (s, e) => FitTo(page: true));
+            ShowMenu(m, anchor);
+        }
+
+        /// <summary>Pas lebar / pas satu halaman untuk PDF, slide, gambar, dan Word/Excel (lebar saja).</summary>
+        private async void FitTo(bool page)
+        {
+            if (_pagedCanvas != null)
+            {
+                SetZoom(page ? _pagedCanvas.FitPageZoom() : _pagedCanvas.FitWidthZoom());
+                return;
+            }
+            if (WebStageActive)
+            {
+                _zoom = (float)await _office!.FitWidthAsync(allowGrow: true);
+                if (!IsDisposed) UpdateZoomLabels();
+                return;
+            }
+            if (_mime.StartsWith("image/") && _imageAspect > 0)
+            {
+                int scroll = SystemInformation.VerticalScrollBarWidth;
+                float availW = _stagePanel.ClientSize.Width - _stagePanel.Padding.Horizontal - scroll;
+                float availH = _stagePanel.ClientSize.Height - _stagePanel.Padding.Vertical;
+                float zoom = availW / S(760);
+                if (page) zoom = Math.Min(zoom, availH / (S(760) * _imageAspect));
+                SetZoom(zoom);
+            }
         }
 
         // ---------- Word/Excel lewat WebView2 (tata letak halaman, tabel, gambar seperti Android) ----------
@@ -408,68 +614,21 @@ namespace DepupOfficeDesktop.Forms
             RenderStage();
         }
 
-        /// <summary>Panggung WebView: bilah aksi + penampil. Dokumen dirender di thread latar agar UI tetap responsif.</summary>
+        /// <summary>Panggung WebView: penampil Word/Excel. Dokumen dirender di thread latar agar UI tetap responsif.</summary>
         private Control BuildOfficeStage(bool isWord)
         {
             var host = new Panel { Dock = DockStyle.Fill, BackColor = Theme.BG };
-            var bar = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Padding = new Padding(S(8), S(6), S(8), S(6)), BackColor = Theme.TOOLBAR, WrapContents = true
-            };
             var office = new OfficeWebView { Dock = DockStyle.Fill, AllowCopy = !_opt.Secure || _opt.AllowCopy };
             _office = office;
-
-            var btnEdit = Theme.CreateButton(isWord ? "✏️ Edit di Editor Word" : "✏️ Buka di Editor Excel", true, isWord ? Theme.ACCENT : Theme.TEAL, S(40));
-            btnEdit.Margin = new Padding(S(4), 0, S(4), 0);
-            btnEdit.Click += (s, e) =>
-            {
-                var before = File.Exists(_filePath) ? File.GetLastWriteTimeUtc(_filePath) : default;
-                if (isWord) { using var ed = new DocEditorForm(_filePath); ed.ShowDialog(DlgOwner); }
-                else { using var ed = new SheetEditorForm(_filePath); ed.ShowDialog(DlgOwner); }
-                // berkas disimpan di editor → tampilkan versi terbaru
-                if (File.Exists(_filePath) && File.GetLastWriteTimeUtc(_filePath) != before) BeginInvoke(new Action(ReloadOfficeStage));
-            };
-            var btnPdf = Theme.CreateButton("Ekspor PDF…", false, Theme.RED, S(36));
-            btnPdf.Enabled = false;
-            btnPdf.Margin = new Padding(S(4), 0, S(4), 0);
-            btnPdf.Click += async (s, e) =>
-            {
-                string? path = PickPdfExportPath();
-                if (path == null) return;
-                string staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                btnPdf.Enabled = false;
-                try
-                {
-                    if (await office.SaveAsPdfAsync(staged))
-                    {
-                        File.Move(staged, path, overwrite: true);
-                        RecordPdfExport(path);
-                    }
-                    else if (!_closing) Theme.Toast(DlgOwner, "PDF gagal diekspor.");
-                }
-                catch (Exception ex) { if (!_closing) Ui.ShowError(DlgOwner, ex); }
-                finally
-                {
-                    if (File.Exists(staged)) File.Delete(staged);
-                    if (!btnPdf.IsDisposed) btnPdf.Enabled = true;
-                }
-            };
-            var hint = new Label
-            {
-                Text = isWord ? "Ctrl+F untuk mencari teks" : "Ekspor PDF menggunakan lembar yang sedang tampil.",
-                AutoSize = true, Font = Theme.FontBody(9f), ForeColor = Theme.MUTED, Margin = new Padding(S(12), S(12), 0, 0)
-            };
-            if (!_opt.Secure) bar.Controls.AddRange(new Control[] { btnEdit, btnPdf });
-            bar.Controls.Add(hint);
+            _officeReady = false;
 
             office.ZoomChanged += z => { if (IsDisposed) return; _zoom = (float)z; UpdateZoomLabels(); };
             office.DocumentReady += async n =>
             {
                 if (IsDisposed) return;
-                btnPdf.Enabled = true;
+                _officeReady = true;
                 office.ApplyPaperTheme(_paperTheme);
-                if (n > 0) _counterPill.Text = $"{n} halaman";
+                if (n > 0) _subLabel.Text = $"{KindName()} · {n} halaman";
                 if (isWord)
                 {
                     // halaman lebih lebar dari layar (mis. lanskap): perkecil agar pas lebar; selain itu pakai zoom bawaan
@@ -481,7 +640,6 @@ namespace DepupOfficeDesktop.Forms
                 UpdateZoomLabels();
             };
             host.Controls.Add(office);
-            host.Controls.Add(bar);
             _officeHost = host;
 
             string path = _filePath, title = _fileName;
@@ -499,6 +657,30 @@ namespace DepupOfficeDesktop.Forms
             return host;
         }
 
+        /// <summary>Ekspor Word/Excel yang tampil ke PDF (tata letak halaman asli, teks tetap bisa dicari).</summary>
+        private async Task ExportOfficeToPdfAsync()
+        {
+            if (!WebStageActive || !_officeReady) { Theme.Toast(DlgOwner, "Tunggu sampai dokumen selesai dimuat."); return; }
+            var office = _office!;
+            string? path = PickPdfExportPath();
+            if (path == null) return;
+            string staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                if (await office.SaveAsPdfAsync(staged))
+                {
+                    File.Move(staged, path, overwrite: true);
+                    if (!_closing) RecordPdfExport(path);
+                }
+                else if (!_closing) Theme.Toast(DlgOwner, "PDF gagal diekspor.");
+            }
+            catch (Exception ex) { if (!_closing) Ui.ShowError(DlgOwner, ex); }
+            finally
+            {
+                try { if (File.Exists(staged)) File.Delete(staged); } catch { }
+            }
+        }
+
         private string? PickPdfExportPath()
         {
             using var dialog = new SaveFileDialog
@@ -513,7 +695,7 @@ namespace DepupOfficeDesktop.Forms
         {
             AppStorage.AddRecent(path);
             AppStorage.SetLastJob("Office ke PDF", path);
-            if (!_closing) Theme.Toast(DlgOwner, $"PDF tersimpan di {path}");
+            if (!_closing) Msg.Saved(DlgOwner, "PDF tersimpan", path, path);
         }
 
         private void ExportSlidesToPdf()
@@ -533,9 +715,12 @@ namespace DepupOfficeDesktop.Forms
 
         private void UpdatePageIndicator()
         {
-            _counterPill.Text = $"{(_isPptx ? "Slide" : "Halaman")} {_curPage + 1} / {PageCount}";
+            if (!_pageBox.Focused) _pageBox.Text = (_curPage + 1).ToString(CultureInfo.InvariantCulture);
+            _pageTotal.Text = $"/ {PageCount}";
+            _pageTotal.Width = TextRenderer.MeasureText(_pageTotal.Text, _pageTotal.Font).Width + S(10);
             _previousPage.Enabled = _curPage > 0;
             _nextPage.Enabled = _curPage + 1 < PageCount;
+            _subLabel.Text = $"{KindName()} · {PageCount} {(_isPptx ? "slide" : "halaman")}";
         }
 
         private void ShowPageMessage(string message, bool allowUnlock = false)
@@ -647,7 +832,6 @@ namespace DepupOfficeDesktop.Forms
             }
             _stagePanel.SuspendLayout();
             ClearStage();
-            _modeLabel.Text = $"● Tema: {GetThemeName()} • Zoom {(int)(_zoom * 100)}%";
 
             if (UseWebOffice)
             {
@@ -661,7 +845,8 @@ namespace DepupOfficeDesktop.Forms
                 var themed = ApplyThemeToPage(raw);
                 if (!ReferenceEquals(themed, raw)) raw.Dispose();   // tema Siang: raw dipakai langsung & dibuang oleh ClearStage
                 int w = (int)(S(760) * _zoom);
-                int h = (int)((float)themed.Height / Math.Max(1, themed.Width) * w);
+                _imageAspect = (float)themed.Height / Math.Max(1, themed.Width);
+                int h = (int)(_imageAspect * w);
                 var pb = new PictureBox
                 {
                     Image = themed,
@@ -676,24 +861,7 @@ namespace DepupOfficeDesktop.Forms
             {
                 var sheet = ReadSpreadsheet();
                 var host = new Panel { Dock = DockStyle.Fill };
-                var topBanner = new FlowLayoutPanel
-                {
-                    Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = Theme.SURFACE,
-                    Padding = new Padding(S(8))
-                };
-                var lblBanner = new Label
-                {
-                    Text = $"{sheet?.Name ?? "Spreadsheet"}  ·  {sheet?.Rows.Count ?? 0} baris",
-                    Font = Theme.FontLabel(10f), ForeColor = Theme.TEXT, AutoSize = true,
-                    Margin = new Padding(S(8), S(12), S(12), 0), UseMnemonic = false
-                };
-                var edit = Theme.CreateButton("Edit spreadsheet", false, Theme.TEAL, S(36));
-                edit.Click += (s, e) =>
-                {
-                    using var editor = new SheetEditorForm(_filePath);
-                    editor.ShowDialog(DlgOwner);
-                };
-                topBanner.Controls.AddRange(new Control[] { lblBanner, edit });
+                _subLabel.Text = $"{KindName()} · {sheet?.Name ?? "Lembar 1"} · {sheet?.Rows.Count ?? 0} baris";
 
                 var dgv = new DataGridView
                 {
@@ -725,7 +893,6 @@ namespace DepupOfficeDesktop.Forms
                 }
 
                 host.Controls.Add(dgv);
-                host.Controls.Add(topBanner);
                 _stagePanel.Controls.Add(host);
             }
             else if (_mime == AppStorage.MIME_DOCX)
@@ -745,25 +912,6 @@ namespace DepupOfficeDesktop.Forms
                     WrapContents = false,
                     AutoSize = true
                 };
-
-                var btnEditWord = Theme.CreateButton("✏️ Edit di Editor Word", true, Theme.ACCENT, S(40));
-                btnEditWord.Click += (s, e) =>
-                {
-                    using var ed = new DocEditorForm(_filePath);
-                    ed.ShowDialog(DlgOwner);
-                };
-                var btnToPdf = Theme.CreateButton("📄 Konversi ke PDF", false, Theme.RED, S(40));
-                btnToPdf.Click += (s, e) =>
-                {
-                    string outPdf = AppStorage.NamedOut(AppStorage.BaseName(_fileName), "pdf");
-                    PdfEngine.TextToPdf(string.Join("\n\n", paras.Select(p => p.Text)), outPdf);
-                    AppStorage.AddRecent(outPdf);
-                    Theme.Toast(this, $"PDF dibuat: {Path.GetFileName(outPdf)}");
-                };
-
-                var actionRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 0, 0, 18) };
-                actionRow.Controls.AddRange(new Control[] { btnEditWord, btnToPdf });
-                flow.Controls.Add(actionRow);
 
                 foreach (var p in paras)
                 {
@@ -938,32 +1086,46 @@ namespace DepupOfficeDesktop.Forms
                 editor.ShowDialog(DlgOwner);
                 saved = editor.SavedPath;
             }
+            if (IsDisposed) return;
             if (File.Exists(_filePath) && File.GetLastWriteTimeUtc(_filePath) != before)
-            {
-                var old = _pagedDocument;
-                _pagedDocument = null;
-                ClearStage();
-                old?.Dispose();
-                _ = OpenPagesAsync();
-            }
+                ReloadPages();
             else if (saved != null && !string.Equals(saved, _filePath, StringComparison.OrdinalIgnoreCase))
                 Theme.Toast(DlgOwner, $"Tersimpan sebagai salinan: {Path.GetFileName(saved)}");
         }
 
         private void EditThisPdf()
         {
-            using var editor = new PdfEditorForm(_filePath, DlgOwner);
-            if (!editor.Ready) return;
-            editor.ShowDialog(DlgOwner);
-            if (!string.IsNullOrWhiteSpace(editor.SavedPath))
-                Theme.Toast(DlgOwner, $"Hasil edit tersimpan: {Path.GetFileName(editor.SavedPath)}");
+            var before = File.Exists(_filePath) ? File.GetLastWriteTimeUtc(_filePath) : default;
+            using (var editor = new PdfEditorForm(_filePath, DlgOwner))
+            {
+                if (!editor.Ready) return;
+                editor.ShowDialog(DlgOwner);
+            }
+            // Editor sudah memberi tahu lokasi simpan. Bila berkas ini sendiri yang ditimpa, tampilkan versi terbarunya.
+            if (!IsDisposed && File.Exists(_filePath) && File.GetLastWriteTimeUtc(_filePath) != before)
+                ReloadPages();
+        }
+
+        /// <summary>Muat ulang PDF/slide setelah berkasnya disimpan ulang oleh editor.</summary>
+        private void ReloadPages()
+        {
+            var old = _pagedDocument;
+            var pending = _pagedCanvas?.PendingRender ?? Task.CompletedTask;
+            _pagedDocument = null;
+            _pagedCanvas = null;
+            ClearStage();
+            _stagePanel.Padding = new Padding(S(24));
+            _stagePanel.AutoScroll = true;
+            foreach (var c in _pageActions) c.Enabled = false;
+            _ = ReleasePagesAsync(pending, old);
+            _ = OpenPagesAsync();
         }
 
         private void ShowSignDialog()
         {
             using var dlg = new Form
             {
-                Text = "Tanda Tangan Digital PDF",
+                Text = "Tanda tangan digital PDF",
                 Size = new Size(480, 380),
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -991,7 +1153,7 @@ namespace DepupOfficeDesktop.Forms
             btnClear.Location = new Point(20, 274);
             btnClear.Click += (s, e) => pad.Clear();
 
-            var btnApply = Theme.CreateButton("✍️ Tempel Tanda Tangan ke PDF", true, Theme.TEAL, 36, 300);
+            var btnApply = Theme.CreateButton("Tempel tanda tangan ke PDF", true, Theme.TEAL, 36, 300);
             btnApply.Location = new Point(140, 274);
             btnApply.Click += (s, e) =>
             {
@@ -1005,13 +1167,13 @@ namespace DepupOfficeDesktop.Forms
                 int page = _curPage + 1, position = cmbPos.SelectedIndex;
                 if (!Ui.Busy(dlg, "Menempelkan tanda tangan…", _ => PdfEngine.Sign(_filePath, sigBmp, page, position, outPdf))) return;
                 AppStorage.AddRecent(outPdf);
-                AppStorage.SetLastJob("Tanda Tangan PDF", outPdf);
+                AppStorage.SetLastJob("Tanda tangan PDF", outPdf);
                 dlg.Close();
-                MessageBox.Show(DlgOwner, $"Tanda tangan berhasil ditempel!\nDisimpan di:\n{outPdf}", "Tanda Tangan PDF", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Msg.Saved(DlgOwner, "Tanda tangan ditempel", $"Disimpan di:\n{outPdf}", outPdf);
             };
 
             // Pustaka TTD & stempel tersimpan (atau buat & simpan yang baru)
-            var btnLib = Theme.CreateButton("📚 Pustaka TTD…", false, Theme.ACCENT, 36, 140);
+            var btnLib = Theme.CreateButton("Pustaka tanda tangan…", false, Theme.ACCENT, 36, 140);
             btnLib.Location = new Point(300, 220);
             btnLib.Click += (s, e) =>
             {
@@ -1021,9 +1183,9 @@ namespace DepupOfficeDesktop.Forms
                 int page = _curPage + 1, position = cmbPos.SelectedIndex;
                 if (!Ui.Busy(dlg, "Menempelkan tanda tangan…", _ => PdfEngine.Sign(_filePath, sig, page, position, outPdf))) return;
                 AppStorage.AddRecent(outPdf);
-                AppStorage.SetLastJob("Tanda Tangan PDF", outPdf);
+                AppStorage.SetLastJob("Tanda tangan PDF", outPdf);
                 dlg.Close();
-                MessageBox.Show(DlgOwner, $"Tanda tangan berhasil ditempel!\nDisimpan di:\n{outPdf}", "Tanda Tangan PDF", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Msg.Saved(DlgOwner, "Tanda tangan ditempel", $"Disimpan di:\n{outPdf}", outPdf);
             };
 
             dlg.Controls.AddRange(new Control[] { lbl, pad, lblPos, cmbPos, btnLib, btnClear, btnApply });
@@ -1033,44 +1195,72 @@ namespace DepupOfficeDesktop.Forms
 
         private void ShowMoreMenu(Control anchor)
         {
-            var menu = new ContextMenuStrip();
-            menu.Items.Add("Ubah nama berkas", null, async (s, e) =>
+            var menu = new ContextMenuStrip { Font = Theme.FontBody(10f) };
+            var owned = new List<Image>();
+            Image? Ico(string? name)
             {
-                if (_opt.Rename != null)
-                {
-                    if (await _opt.Rename(_filePath) && !IsDisposed) Close();
-                    return;
-                }
-                string? input = PromptInput("Ubah Nama Berkas", "Masukkan nama berkas baru:", Path.GetFileNameWithoutExtension(_fileName));
-                if (!string.IsNullOrWhiteSpace(input))
-                {
-                    string? renamed = AppStorage.RenameFile(_filePath, input);
-                    if (renamed != null) Close();
-                    else Theme.Toast(this, "Nama tidak dapat disimpan. Periksa nama atau pilih nama lain.");
-                }
-            });
-            if (_isPdf && PageCount > 0)
-            {
-                menu.Items.Add("Lompat ke Halaman...", null, (s, e) =>
-                {
-                    string? input = PromptInput("Lompat Halaman", $"Masukkan nomor halaman (1 - {PageCount}):", $"{_curPage + 1}");
-                    if (int.TryParse(input, out int p) && p >= 1 && p <= PageCount)
-                        GoToPage(p - 1);
-                });
-                menu.Items.Add("Ambil gambar tertanam…", null, (s, e) =>
-                {
-                    var (ok, n) = Ui.Busy(DlgOwner, "Mengambil gambar asli di PDF…",
-                        progress => PdfToolsX.ExtractEmbeddedImages(_filePath, AppStorage.PicturesDir, AppStorage.BaseName(_fileName), progress));
-                    if (!ok) return;
-                    Theme.Toast(DlgOwner, n > 0 ? $"{n} gambar tersimpan di folder Gambar." : "Tidak ada gambar tertanam yang dapat disimpan.");
-                });
+                if (name == null || !DepupIcons.Has(name)) return null;
+                var b = DepupIcons.Render(name, S(18), Theme.TEXT);
+                owned.Add(b);
+                return b;
             }
-            menu.Items.Add("Buka Lokasi Folder di Windows Explorer", null, (s, e) =>
+            ToolStripMenuItem Add(string text, string? icon, Action act)
             {
-                ShellOpen.Reveal(_filePath);
-            });
-            menu.Closed += (s, e) => menu.Dispose();
-            menu.Show(anchor, new Point(0, anchor.Height));
+                var it = new ToolStripMenuItem(text, Ico(icon), (s, e) => act());
+                menu.Items.Add(it);
+                return it;
+            }
+            void Sep() { if (menu.Items.Count > 0 && menu.Items[menu.Items.Count - 1] is not ToolStripSeparator) menu.Items.Add(new ToolStripSeparator()); }
+
+            // tombol yang tidak muat di bilah (jendela sempit) muncul di sini, urutannya sama dengan di bilah
+            foreach (var it in _bar.Overflow) Add(it.MenuText!, it.MenuIcon, it.MenuAction!);
+            if (_themeItem.Shown && !_themeItem.OnBar)
+            {
+                var sub = new ToolStripMenuItem("Warna kertas", Ico("palette"));
+                AddThemeItems(sub.DropDownItems, owned);
+                menu.Items.Add(sub);
+            }
+
+            Sep();
+            if (_opt.Secure)
+            {
+                if (_opt.ExportOriginal != null) Add("Ekspor PDF asli…", "lock", () => _opt.ExportOriginal(DlgOwner));
+                if (_opt.ForgetAccessCode != null) Add("Lupakan kode akses di PC ini", "close", () => _opt.ForgetAccessCode(DlgOwner));
+            }
+            else
+            {
+                if (ExportPdfAction() is { } export) Add("Ekspor ke PDF…", "pdf", export).Enabled = !WebStageActive || _officeReady;
+                if (_isPdf && PageCount > 0)
+                    Add("Ambil gambar di dalam PDF…", "image", () =>
+                    {
+                        var (ok, n) = Ui.Busy(DlgOwner, "Mengambil gambar asli di PDF…",
+                            progress => PdfToolsX.ExtractEmbeddedImages(_filePath, AppStorage.PicturesDir, AppStorage.BaseName(_fileName), progress));
+                        if (!ok) return;
+                        if (n > 0) Msg.Saved(DlgOwner, "Gambar tersimpan", $"{n} gambar disimpan di folder Gambar.", AppStorage.PicturesDir);
+                        else Theme.Toast(DlgOwner, "Tidak ada gambar tertanam yang dapat disimpan.");
+                    });
+                Sep();
+                Add("Ubah nama…", "edit", RenameThisFile);
+                Add("Tampilkan di folder", "folder", () => ShellOpen.Reveal(_filePath));
+            }
+            if (menu.Items.Count > 0 && menu.Items[menu.Items.Count - 1] is ToolStripSeparator last) menu.Items.Remove(last);
+            ShowMenu(menu, anchor, owned);
+        }
+
+        private async void RenameThisFile()
+        {
+            if (_opt.Rename != null)
+            {
+                if (await _opt.Rename(_filePath) && !IsDisposed) Close();
+                return;
+            }
+            string? input = PromptInput("Ubah nama", "Nama berkas baru:", Path.GetFileNameWithoutExtension(_fileName));
+            if (!string.IsNullOrWhiteSpace(input))
+            {
+                string? renamed = AppStorage.RenameFile(_filePath, input);
+                if (renamed != null) Close();
+                else Theme.Toast(this, "Nama tidak dapat disimpan. Periksa nama atau pilih nama lain.");
+            }
         }
 
         private string? PromptInput(string title, string label, string defaultVal)

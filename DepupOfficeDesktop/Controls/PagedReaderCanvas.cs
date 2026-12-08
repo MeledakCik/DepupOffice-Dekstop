@@ -55,6 +55,28 @@ internal sealed class PagedReaderCanvas : ScrollableControl
         Invalidate();
     }
 
+    /// <summary>Zoom agar halaman yang sedang dibaca selebar area baca.</summary>
+    public float FitWidthZoom() => FitZoom(page: false);
+
+    /// <summary>Zoom agar satu halaman utuh terlihat (lebar dan tinggi).</summary>
+    public float FitPageZoom() => FitZoom(page: true);
+
+    private float FitZoom(bool page)
+    {
+        if (_sizes.Length == 0 || ClientSize.Width <= 0) return _zoom;
+        // rumus sama dengan ArrangePages
+        int gap = Theme.S(20), inset = Theme.S(24);
+        int viewport = ClientSize.Width + (VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 0);
+        int fit = Math.Max(1, viewport - inset * 2 - SystemInformation.VerticalScrollBarWidth);
+        int nominal = Math.Min(Theme.S(820), fit);
+        var source = _document.Sizes[_current];
+        float aspect = Math.Clamp(source.Width / Math.Max(0.01f, source.Height), 0.05f, 20f);
+        float unit = nominal * Math.Min(1, aspect * 1.42f);
+        float width = fit;
+        if (page) width = Math.Min(width, Math.Max(1, ClientSize.Height - gap * 2) * aspect);
+        return width / Math.Max(1f, unit);
+    }
+
     public void GoToPage(int index)
     {
         _scrollTimer?.Stop();

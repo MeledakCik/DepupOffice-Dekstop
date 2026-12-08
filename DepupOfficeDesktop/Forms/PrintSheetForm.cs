@@ -194,7 +194,7 @@ namespace DepupOfficeDesktop.Forms
             if (src.Count == 0) { Theme.Toast(owner as Control, "Tidak ada halaman yang dapat dicetak"); src.Dispose(); return; }
             if (PrinterSettings.InstalledPrinters.Count == 0)
             {
-                MessageBox.Show(owner, "Belum ada printer yang terpasang di Windows. Pasang printer (atau Microsoft Print to PDF) di Pengaturan › Bluetooth & perangkat › Printer & pemindai.",
+                Msg.Show(owner, "Belum ada printer yang terpasang di Windows. Pasang printer (atau Microsoft Print to PDF) di Pengaturan › Bluetooth & perangkat › Printer & pemindai.",
                     "Cetak", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 src.Dispose();
                 return;
@@ -302,7 +302,7 @@ namespace DepupOfficeDesktop.Forms
             var foot = new Panel { Dock = DockStyle.Bottom, Height = S(100), BackColor = Theme.SURFACE, Padding = new Padding(S(20), S(10), S(20), S(14)) };
             foot.Paint += (s, e) => { using var p = new Pen(Theme.LINE); e.Graphics.DrawLine(p, 0, 0, foot.Width, 0); };
             _summary = new Label { Dock = DockStyle.Top, Height = S(30), Font = Theme.FontLabel(10f, FontStyle.Bold), ForeColor = Theme.TEXT, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false };
-            _go = Theme.CreateButton("🖨  Cetak", true, Theme.ACCENT, S(44));
+            _go = Theme.CreateButton("Cetak", true, Theme.ACCENT, S(44));
             _go.Dock = DockStyle.Bottom;
             _go.Click += (s, e) => DoPrint();
             foot.Controls.Add(_go);
@@ -458,7 +458,7 @@ namespace DepupOfficeDesktop.Forms
             _summary.Text = valid ? string.Join(" · ", parts) : "Periksa nomor halaman";
             _go.Enabled = valid;
             int sheets = PrintPages.JobPages(count, _copies, _duplex && canDuplex);
-            _go.Text = $"🖨  Cetak {(_duplex && canDuplex ? (sheets + 1) / 2 : sheets)} lembar";
+            _go.Text = $"Cetak {(_duplex && canDuplex ? (sheets + 1) / 2 : sheets)} lembar";
             PaintCells();
         }
 
@@ -470,7 +470,7 @@ namespace DepupOfficeDesktop.Forms
             var paper = Papers[_paper];
             using var pd = new PrintDocument { DocumentName = "DepupOffice_" + _name };
             pd.PrinterSettings.PrinterName = printer;
-            if (!pd.PrinterSettings.IsValid) { MessageBox.Show(this, "Printer tidak tersedia.", "Cetak", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (!pd.PrinterSettings.IsValid) { Msg.Show(this, "Printer tidak tersedia.", "Cetak", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             bool duplex = _duplex && pd.PrinterSettings.CanDuplex;
             pd.PrinterSettings.Copies = 1;   // salinan disusun sendiri (1-2-3, 1-2-3) agar sama di semua printer
             pd.PrinterSettings.Duplex = duplex ? Duplex.Vertical : Duplex.Simplex;
@@ -504,7 +504,7 @@ namespace DepupOfficeDesktop.Forms
                 try { pd.Print(); } catch (Exception ex) { err = ex; }
                 return 0;
             });
-            if (err != null) { MessageBox.Show(this, "Gagal mencetak: " + err.Message, "Cetak", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+            if (err != null) { Msg.Show(this, "Gagal mencetak: " + err.Message, "Cetak", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
             if (ok)
             {
                 Theme.Toast(Owner, $"Dikirim ke {printer}");

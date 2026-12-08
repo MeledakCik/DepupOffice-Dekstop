@@ -66,6 +66,8 @@ namespace DepupOfficeDesktop.Controls
                     new CoreWebView2EnvironmentOptions("--disable-features=msSmartScreenProtection --no-proxy-server"));
                 await _wv.EnsureCoreWebView2Async(env);
                 var core = _wv.CoreWebView2;
+                // bilah gulir & kontrol bawaan mengikuti tema aplikasi, bukan tema Windows
+                try { core.Profile.PreferredColorScheme = Theme.Dark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light; } catch { }
                 var st = core.Settings;
                 st.AreDevToolsEnabled = false;
                 st.IsStatusBarEnabled = false;
@@ -190,12 +192,13 @@ namespace DepupOfficeDesktop.Controls
                 3 => "sepia(0.2) hue-rotate(50deg) saturate(1.1) brightness(0.97)",
                 _ => "none"
             };
-            string bg = theme switch { 1 => "#1b1b1a", 2 => "#efe3c8", 3 => "#d8e8cf", _ => "#F1F0EC" };
+            string bg = theme switch { 1 => "#1b1b1a", 2 => "#efe3c8", 3 => "#d8e8cf", _ => ColorTranslator.ToHtml(Theme.BG) };
+            string scheme = Theme.Dark || theme == 1 ? "dark" : "light";
             try
             {
                 await _wv.CoreWebView2.ExecuteScriptAsync(
                     "(function(){var s=document.getElementById('__dp_theme');if(!s){s=document.createElement('style');s.id='__dp_theme';document.head.appendChild(s);}" +
-                    "s.textContent='@media screen{html,body{background:" + bg + " !important}.page,.pg,#flow,.sheet{filter:" + filter + "}}';})();");
+                    "s.textContent='@media screen{html{color-scheme:" + scheme + "}html,body{background:" + bg + " !important}.page,.pg,#flow,.sheet{filter:" + filter + "}}';})();");
             }
             catch { }
         }
@@ -263,7 +266,7 @@ namespace DepupOfficeDesktop.Controls
         /// Faktor zoom agar halaman terlebar muat di lebar penampil (maks. 100%), seperti Android saat dokumen dibuka.
         /// Mengembalikan faktor yang diterapkan.
         /// </summary>
-        public async Task<double> FitWidthAsync()
+        public async Task<double> FitWidthAsync(bool allowGrow = false)
         {
             var core = _wv.CoreWebView2;
             if (core == null) return Zoom;
@@ -275,7 +278,7 @@ namespace DepupOfficeDesktop.Controls
                 // lebar penampil dalam piksel CSS pada zoom 100% (dikurangi bilah gulir & sedikit tepi)
                 double scale = DeviceDpi / 96.0;
                 double viewCss = (_wv.ClientSize.Width / scale) - 40;
-                double fit = Math.Clamp(viewCss / pageCss, 0.3, 1.0);
+                double fit = Math.Clamp(viewCss / pageCss, 0.3, allowGrow ? 3.0 : 1.0);
                 Zoom = fit;
                 return fit;
             }

@@ -62,7 +62,7 @@ namespace DepupOfficeDesktop.Forms
         /// <summary>Jalur berkas setelah disimpan (null bila belum pernah disimpan).</summary>
         public string? SavedPath => _path;
 
-        public SlideEditorForm(string? filePath = null, string template = SlideDeck.TEMPLATE_BLANK)
+        public SlideEditorForm(string? filePath = null, string template = SlideDeck.TEMPLATE_BLANK, Recovery.Entry? recovered = null)
         {
             Theme.SetDpi(DeviceDpi);
             Size = new Size(S(1240), S(800));
@@ -83,16 +83,38 @@ namespace DepupOfficeDesktop.Forms
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show($"Presentasi tidak dapat dibuka untuk disunting:\n{ex.Message}\n\nPresentasi kosong dibuka sebagai gantinya.",
+                    Msg.Show($"Presentasi tidak dapat dibuka untuk disunting:\n{ex.Message}\n\nPresentasi kosong dibuka sebagai gantinya.",
                         "Editor Presentasi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
+            }
+
+            // presentasi hasil pemulihan: isi dari salinan sementara, tujuan Simpan dan sifat "dari aplikasi lain" dari berkas asli
+            if (recovered != null)
+            {
+                _recovered = recovered;
+                _path = AutoRecover.UsableOriginal(recovered);
+                if (!string.IsNullOrWhiteSpace(recovered.DisplayName)) _name = recovered.DisplayName;
+                _deck.Foreign = recovered.Foreign;
+                _deck.Unsupported = recovered.Unsupported;
+                _dirty = true;
             }
 
             BuildUi();
             RebuildStrip();
             UpdateAll();
             UpdateTitle();
+            _recover = new AutoRecover(this, "pptx", () => _dirty, p => _deck.Save(p), e =>
+            {
+                e.OriginalPath = _path;
+                e.DisplayName = _name;
+                e.Foreign = _deck.Foreign;
+                e.Unsupported = _deck.Unsupported;
+            }, recovered);
         }
+
+        private AutoRecover? _recover;
+        private Recovery.Entry? _recovered;
+        private NoticeBar? _recoveredNotice;
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.ApplyWindowChrome(this); }
 
@@ -100,8 +122,6 @@ namespace DepupOfficeDesktop.Forms
         {
             base.OnShown(e);
             _canvas.Focus();
-            if (_deck.Unsupported > 0)
-                Theme.Toast(this, $"{_deck.Unsupported} elemen (tabel, grafik, grup) tidak bisa disunting dan tidak ikut tersimpan. Simpan sebagai salinan agar berkas asli tetap utuh.");
         }
 
         private Slide Cur => _deck.Slides[_cur];
@@ -271,9 +291,37 @@ namespace DepupOfficeDesktop.Forms
             Controls.Add(_canvas);
             Controls.Add(left);
             Controls.Add(_statusBar);
+            // berkas dari aplikasi lain: beri tahu sejak awal apa yang tidak ikut tersimpan (tetap terlihat, tidak menghalangi)
+            if (_deck.Foreign && _path != null)
+            {
+                _notice = new NoticeBar(ForeignNotice(), _deck.Unsupported > 0 ? NoticeLevel.Warning : NoticeLevel.Info);
+                Controls.Add(_notice);
+            }
+            if (_recovered != null)
+            {
+                _recoveredNotice = AutoRecover.RecoveredNotice(_recovered, _path);
+                Controls.Add(_recoveredNotice);
+            }
             Controls.Add(_ribbon);
             Controls.Add(top);
         }
+
+        private NoticeBar? _notice;
+        private bool _overwriteApproved;
+
+        /// <summary>Isi berkas PowerPoint asli yang tidak dibaca editor ini, jadi tidak ada di berkas hasil simpan.</summary>
+        private List<string> LostOnSave()
+        {
+            var lost = new List<string>();
+            if (_deck.Unsupported > 0) lost.Add($"{_deck.Unsupported} elemen yang tidak bisa disunting di sini (tabel, grafik, grup, atau bentuk khusus)");
+            lost.Add("catatan pembicara, animasi, dan transisi slide");
+            return lost;
+        }
+
+        private string ForeignNotice() => _deck.Unsupported > 0
+            ? $"Presentasi ini dibuat di aplikasi lain dan berisi {_deck.Unsupported} elemen (tabel, grafik, grup, atau bentuk khusus) yang belum bisa disunting di sini. " +
+              "Elemen itu, beserta catatan pembicara, animasi, dan transisi, tidak ikut tersimpan. Simpan sebagai salinan agar berkas asli tetap utuh."
+            : "Presentasi ini dibuat di aplikasi lain. Catatan pembicara, animasi, dan transisi slide tidak ikut tersimpan; simpan sebagai salinan agar berkas asli tetap utuh.";
 
         private ToolStripItem[] LayoutItems(Action<SlideLayout> act) => Layouts.Select(l => (ToolStripItem)Item(l.name, () => act(l.layout))).ToArray();
 
@@ -379,7 +427,7 @@ namespace DepupOfficeDesktop.Forms
         {
             var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
             m.Items.Add("Simpan\tCtrl+S", DepupIcons.Render("download", S(18), Theme.TEXT), (s, e) => Save());
-            m.Items.Add("Simpan Sebagai…\tCtrl+Shift+S", null, (s, e) => SaveAs());
+            m.Items.Add("Simpan sebagai…\tCtrl+Shift+S", null, (s, e) => SaveAs());
             m.Items.Add("Ekspor PDF…", DepupIcons.Render("pdf", S(18), Theme.TEXT), (s, e) => ExportPdf());
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Putar dari awal\tF5", DepupIcons.Render("play", S(18), Theme.TEXT), (s, e) => Play(false));
@@ -402,7 +450,7 @@ namespace DepupOfficeDesktop.Forms
         private void UpdateTitle()
         {
             _title.Text = (_dirty ? "• " : "") + _name;
-            Text = $"{_name} — Editor Presentasi — DEPUP OFFICE";
+            Text = $"{_name} — Editor Presentasi — {Theme.AppName}";
         }
 
         private void UpdateAll()
@@ -417,9 +465,7 @@ namespace DepupOfficeDesktop.Forms
         {
             string what = Sel switch
             {
-                null => _deck.Unsupported > 0
-                    ? $"{_deck.Unsupported} elemen asli (tabel/grafik/grup) tidak dapat disunting — simpan sebagai salinan"
-                    : "Klik elemen untuk memilih · klik dua kali untuk mengetik · seret gambar ke slide",
+                null => "Klik elemen untuk memilih · klik dua kali untuk mengetik · seret gambar ke slide",
                 { Kind: SlideItemKind.Image } => "Gambar dipilih · seret sudut untuk mengubah ukuran · Delete untuk menghapus",
                 { Kind: SlideItemKind.Shape } => "Bentuk dipilih · klik dua kali untuk menulis di dalamnya",
                 _ => "Kotak teks dipilih · klik dua kali atau mulai mengetik untuk menyunting",
@@ -499,7 +545,7 @@ namespace DepupOfficeDesktop.Forms
             Restore(s);
         }
 
-        private void MarkDirty() { _dirty = true; UpdateTitle(); }
+        private void MarkDirty() { _dirty = true; _recover?.Changed(); UpdateTitle(); }
 
         // ================================================================ DAFTAR SLIDE
 
@@ -1248,11 +1294,52 @@ namespace DepupOfficeDesktop.Forms
 
         private string BaseName => Path.GetFileNameWithoutExtension(_path ?? "Presentasi");
 
+        /// <summary>
+        /// Simpan (Ctrl+S), aturan yang sama dengan editor Excel: presentasi baru → Simpan sebagai; berkas dari aplikasi lain
+        /// → tanya sekali sebelum menimpanya, dengan pilihan utama menyimpan salinan agar berkas asli tetap utuh.
+        /// </summary>
         private bool Save()
         {
             CommitEdit();
-            if (_path == null || _deck.Foreign) return SaveAs();
-            return WriteTo(_path);
+            if (_path == null) return SaveAs();
+            if (_deck.Foreign && !_overwriteApproved)
+            {
+                switch (AskForeignOverwrite())
+                {
+                    case 0: return false;
+                    case 1: return SaveAs();
+                }
+            }
+            if (!WriteTo(_path)) return false;
+            ForeignSaved();
+            return true;
+        }
+
+        /// <summary>0 = batal, 1 = simpan sebagai salinan, 2 = timpa berkas asli.</summary>
+        private int AskForeignOverwrite()
+        {
+            var items = LostOnSave().Select(x => "•  " + x);
+            using var d = new Dlg("Timpa berkas asli?", "", 540);
+            d.Label($"“{_name}” dibuat di aplikasi lain. Editor ini menyusun ulang presentasi saat menyimpan, jadi hal berikut hilang dari berkas bila ditimpa:", false, Theme.TEXT, 0);
+            d.Label(string.Join("\n", items), false, Theme.TEXT, 6);
+            d.Label("Simpan sebagai salinan agar berkas asli tetap utuh.", false, Theme.MUTED, 8);
+            int route = 0;
+            d.Action("Simpan sebagai salinan…", true, () => { route = 1; d.Close(); });
+            d.Action("Timpa berkas asli", false, () => { route = 2; d.Close(); }, Theme.RED);
+            d.Action("Batal", false, d.Close, Theme.TEXT);
+            d.ShowDialog(this);
+            if (route == 2) _overwriteApproved = true;
+            return route;
+        }
+
+        /// <summary>Berkas hasil simpan kini buatan editor ini sendiri: tidak ada lagi yang hilang saat disimpan ulang.</summary>
+        private void ForeignSaved()
+        {
+            if (!_deck.Foreign) return;
+            _deck.Foreign = false;
+            _deck.Unsupported = 0;
+            if (_notice != null) _notice.Visible = false;
+            UpdateStatus();
         }
 
         private bool SaveAs()
@@ -1267,7 +1354,7 @@ namespace DepupOfficeDesktop.Forms
             };
             if (sfd.ShowDialog(this) != DialogResult.OK) return false;
             if (!WriteTo(sfd.FileName)) return false;
-            _deck.Foreign = false;
+            ForeignSaved();
             return true;
         }
 
@@ -1280,7 +1367,7 @@ namespace DepupOfficeDesktop.Forms
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"Presentasi tidak dapat disimpan:\n{ex.Message}\n\nJika berkas sedang dibuka di PowerPoint, tutup dulu lalu coba lagi.",
+                Msg.Show(this, $"Presentasi tidak dapat disimpan:\n{ex.Message}\n\nJika berkas sedang dibuka di PowerPoint, tutup dulu lalu coba lagi.",
                     "Editor Presentasi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
@@ -1288,9 +1375,11 @@ namespace DepupOfficeDesktop.Forms
             _path = path;
             _name = Path.GetFileName(path);
             _dirty = false;
+            _recover?.Saved();
+            if (_recoveredNotice != null) _recoveredNotice.Visible = false;
             UpdateTitle();
             AppStorage.AddRecent(path);
-            AppStorage.SetLastJob("Presentasi Disimpan", path);
+            AppStorage.SetLastJob("Presentasi disimpan", path);
             Theme.Toast(this, $"Tersimpan: {_name}");
             return true;
         }
@@ -1316,6 +1405,7 @@ namespace DepupOfficeDesktop.Forms
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             CommitEdit();
+            _recover?.Closing(e);
             if (_dirty && Ui.ShouldAskToSave(e))
             {
                 var choice = Ui.AskSaveChanges(this, _name);
@@ -1326,6 +1416,8 @@ namespace DepupOfficeDesktop.Forms
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            _recover?.Closed();
+            _recover?.Dispose();
             foreach (Control c in _strip.Controls) (c as ThumbView)?.Image?.Dispose();
             _tips.Dispose();
             base.OnFormClosed(e);

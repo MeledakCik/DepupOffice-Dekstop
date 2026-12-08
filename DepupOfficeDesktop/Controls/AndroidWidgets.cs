@@ -208,23 +208,62 @@ namespace DepupOfficeDesktop.Controls
         }
     }
 
-    /// <summary>Sampul kartu korsel (Android cover): wadah lembut SOFT, ikon kategori 28 dp di tengah, label pil di kiri atas.</summary>
+    /// <summary>
+    /// Sampul kartu korsel (Android cover): wadah lembut SOFT dengan label pil di kiri atas. Tanpa pratinjau: ikon kategori
+    /// di tengah. Dengan <see cref="Thumbnail"/>: halaman portrait tampil sebagai kertas yang muncul dari bawah wadah,
+    /// halaman landscape (slide, lembar kerja, foto) dipaskan utuh.
+    /// </summary>
     public sealed class CoverArt : PaintedControl
     {
         private readonly string _icon;
         private readonly Color _fg;
         private readonly string? _badge;
+        private Image? _thumb;
         public CoverArt(string icon, Color fg, string? badge) { _icon = icon; _fg = fg; _badge = badge; TabStop = false; }
+
+        /// <summary>Pratinjau halaman pertama (milik cache; tidak dibuang oleh kontrol ini).</summary>
+        public Image? Thumbnail { get => _thumb; set { _thumb = value; Invalidate(); } }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = Theme.RoundedRect(new Rectangle(0, 0, Width - 1, Height - 1), S(14)))
-            using (var b = new SolidBrush(Theme.SOFT))
-                g.FillPath(b, path);
-            int ic = S(28);
-            DepupIcons.Draw(g, _icon, new RectangleF((Width - ic) / 2f, (Height - ic) / 2f, ic, ic), _fg);
+            var outer = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (var path = Theme.RoundedRect(outer, S(14)))
+            {
+                using (var b = new SolidBrush(Theme.SOFT))
+                    g.FillPath(b, path);
+                if (_thumb != null)
+                {
+                    var state = g.Save();
+                    g.SetClip(path);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    RectangleF page;
+                    if (_thumb.Height > _thumb.Width)
+                    {
+                        float pw = Width - S(36);
+                        page = new RectangleF((Width - pw) / 2f, S(16), pw, pw * _thumb.Height / _thumb.Width);
+                    }
+                    else
+                    {
+                        float k = Math.Min((Width - S(24)) / (float)_thumb.Width, (Height - S(24)) / (float)_thumb.Height);
+                        float pw = _thumb.Width * k, ph = _thumb.Height * k;
+                        page = new RectangleF((Width - pw) / 2f, (Height - ph) / 2f + S(4), pw, ph);
+                    }
+                    using (var shadow = new SolidBrush(Color.FromArgb(Theme.Dark ? 70 : 22, 0, 0, 0)))
+                        g.FillRectangle(shadow, page.X - 1, page.Y + 1, page.Width + 2, page.Height + 1);
+                    g.DrawImage(_thumb, page);
+                    using (var edge = new Pen(Color.FromArgb(Theme.Dark ? 60 : 40, 0, 0, 0)))
+                        g.DrawRectangle(edge, page.X, page.Y, page.Width, page.Height);
+                    g.Restore(state);
+                }
+            }
+            if (_thumb == null)
+            {
+                int ic = S(28);
+                DepupIcons.Draw(g, _icon, new RectangleF((Width - ic) / 2f, (Height - ic) / 2f, ic, ic), _fg);
+            }
             if (!string.IsNullOrEmpty(_badge))
             {
                 var f = Theme.FontLabel(8.5f, FontStyle.Bold);

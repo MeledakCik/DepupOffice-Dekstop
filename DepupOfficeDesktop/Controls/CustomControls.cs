@@ -201,6 +201,8 @@ namespace DepupOfficeDesktop.Controls
     {
         public List<(long Value, Color Color)> Parts { get; set; } = new();
         public Color TrackColor { get; set; } = Theme.LINE;
+        /// <summary>Nilai 100% bilah (mis. kapasitas disk). 0 = jumlah semua bagian (bilah selalu penuh).</summary>
+        public long Total { get; set; }
 
         public StackedStorageBar()
         {
@@ -218,16 +220,17 @@ namespace DepupOfficeDesktop.Controls
             using (var trackBrush = new SolidBrush(TrackColor))
                 g.FillPath(trackBrush, path);
 
-            long total = Parts.Sum(p => Math.Max(0, p.Value));
+            long total = Total > 0 ? Total : Parts.Sum(p => Math.Max(0, p.Value));
             if (total <= 0) return;
 
             g.SetClip(path, CombineMode.Replace);
             float x = 0f;
             foreach (var (val, col) in Parts.Where(p => p.Value > 0))
             {
-                float w = (float)val / total * Width;
+                // bagian kecil tetap terlihat (min. 4 px) dan bagian berikutnya mulai setelahnya, tidak menimpanya
+                float w = Math.Max(4f, (float)val / total * Width);
                 using var b = new SolidBrush(col);
-                g.FillRectangle(b, x, 0, Math.Max(4f, w), Height);
+                g.FillRectangle(b, x, 0, w, Height);
                 x += w;
             }
             g.ResetClip();
@@ -371,7 +374,8 @@ namespace DepupOfficeDesktop.Controls
         Privacy,
         Contact,
         Donate,
-        About
+        About,
+        Settings
     }
 
     /// <summary>Item navigasi sidebar: ikon + label, status aktif/hover, bisa difokus dengan keyboard.</summary>
@@ -497,7 +501,8 @@ namespace DepupOfficeDesktop.Controls
             string? android = Icon switch
             {
                 NavItemIcon.Home => "home", NavItemIcon.Docs => "folder", NavItemIcon.Create => "plus",
-                NavItemIcon.Tools => "tools", NavItemIcon.User => "user", NavItemIcon.Pdf => "pdf", _ => null
+                NavItemIcon.Tools => "tools", NavItemIcon.User => "user", NavItemIcon.Pdf => "pdf", NavItemIcon.Settings => "gear",
+                NavItemIcon.Book => "note", NavItemIcon.Vault => "lock", NavItemIcon.Scan => "scan", _ => null
             };
             if (android != null)
             {

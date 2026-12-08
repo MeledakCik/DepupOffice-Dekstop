@@ -121,20 +121,52 @@ namespace DepupOfficeDesktop.Forms
                 brand.Controls.Add(L("DEPUP OFFICE", Theme.FontHead(12f), Theme.TEXT, S(56), S(20)));
                 brand.Controls.Add(L("Ruang kerja", Theme.FontHead(9f), Theme.MUTED, S(19), S(72)));
             }
-            var nav = new Panel { Dock = DockStyle.Fill, BackColor = sidebarBack, Padding = compact ? new Padding(S(8), 0, S(8), 0) : new Padding(S(11), 0, S(11), 0) };
-            NavItemIcon[] navIcons = { NavItemIcon.Home, NavItemIcon.Docs, NavItemIcon.Create, NavItemIcon.Tools, NavItemIcon.User };
-            for (int i = _tabNames.Length - 1; i >= 0; i--)
+            var nav = new Panel { Dock = DockStyle.Fill, BackColor = sidebarBack, Padding = compact ? new Padding(S(8), 0, S(8), S(10)) : new Padding(S(11), 0, S(11), S(12)) };
+            NavItemIcon[] navIcons = { NavItemIcon.Home, NavItemIcon.Docs, NavItemIcon.Create, NavItemIcon.Tools, NavItemIcon.Settings };
+            NavItem MakeNav(string caption, NavItemIcon icon, int tabIndex, Action click)
             {
-                int idx = i;
                 var item = new NavItem
                 {
-                    Caption = _tabNames[i], Icon = navIcons[i], Dock = DockStyle.Top,
-                    Height = S(38), Compact = compact, AccessibleName = _tabNames[i],
-                    AccessibleRole = AccessibleRole.PushButton, TabIndex = i
+                    Caption = caption, Icon = icon, Height = S(38), Compact = compact, AccessibleName = caption,
+                    AccessibleRole = AccessibleRole.PushButton, TabIndex = tabIndex
                 };
+                if (compact) _navTips.SetToolTip(item, caption);
+                item.Click += (s, e) => click();
+                return item;
+            }
+            // Pengaturan menempel di bawah sidebar (pola aplikasi desktop); kontrol yang ditambahkan belakangan berada di atas.
+            var settingsItem = MakeNav(_tabNames[TAB_ME], navIcons[TAB_ME], TAB_ME, () => SelectTab(TAB_ME));
+            settingsItem.Dock = DockStyle.Bottom;
+            settingsItem.SetActive(_currentTab == TAB_ME, animate: false);
+            _navItems[TAB_ME] = settingsItem;
+            nav.Controls.Add(settingsItem);
+            var shortcuts = new (string Caption, NavItemIcon Icon, Action Act)[]
+            {
+                ("Catatan", NavItemIcon.Book, () => RunGuarded(OpenNotes)),
+                ("Brankas", NavItemIcon.Vault, () => RunGuarded(OpenVault)),
+                ("Scan dokumen", NavItemIcon.Scan, () => RunGuarded(() => StartScanFlow())),
+            };
+            for (int i = shortcuts.Length - 1; i >= 0; i--)
+            {
+                var sc = shortcuts[i];
+                var item = MakeNav(sc.Caption, sc.Icon, 10 + i, sc.Act);
+                item.Dock = DockStyle.Top;
+                nav.Controls.Add(item);
+            }
+            if (compact)
+                nav.Controls.Add(new Panel { Dock = DockStyle.Top, Height = S(17), BackColor = sidebarBack, Padding = new Padding(S(10), S(8), S(10), S(8)), Controls = { new Panel { Dock = DockStyle.Fill, BackColor = Theme.LINE } } });
+            else
+                nav.Controls.Add(new Label
+                {
+                    Text = "Pintasan", Font = Theme.FontHead(9f), ForeColor = Theme.MUTED, Dock = DockStyle.Top, Height = S(40),
+                    TextAlign = ContentAlignment.BottomLeft, Padding = new Padding(S(8), 0, 0, S(6)), BackColor = sidebarBack, UseMnemonic = false
+                });
+            for (int i = TAB_TOOLS; i >= 0; i--)
+            {
+                int idx = i;
+                var item = MakeNav(_tabNames[i], navIcons[i], i, () => SelectTab(idx));
+                item.Dock = DockStyle.Top;
                 item.SetActive(i == _currentTab, animate: false);
-                if (compact) _navTips.SetToolTip(item, _tabNames[i]);
-                item.Click += (s, e) => SelectTab(idx);
                 _navItems[idx] = item;
                 nav.Controls.Add(item);
             }
@@ -223,15 +255,19 @@ namespace DepupOfficeDesktop.Forms
                     Padding = new Padding(S(14), 0, S(8), 0)
                 };
             }
-            var outputLocation = StatusText("Hasil disimpan di " + AppStorage.OutDir, Theme.MUTED, DockStyle.Fill);
-            _navTips.SetToolTip(outputLocation, AppStorage.OutDir);
+            var outputLocation = StatusText("Hasil olahan: " + FriendlyPath(AppStorage.OutDir), Theme.MUTED, DockStyle.Fill);
+            outputLocation.Cursor = Cursors.Hand;
+            outputLocation.Click += (s, e) => ShellOpen.Open(AppStorage.OutDir);
+            _navTips.SetToolTip(outputLocation, AppStorage.OutDir + "\nKlik untuk membuka folder");
             status.Controls.Add(outputLocation);
-            if (!compact) status.Controls.Add(StatusText($"Depup Office {Theme.AppVersion}  ·  Tema {(Theme.Mode == Theme.MODE_SYSTEM ? "ikut Windows" : Theme.Dark ? "gelap" : "terang")}", Theme.MUTED, DockStyle.Right));
-            var zoomLbl = StatusText($"Zoom {Math.Round(Theme.Zoom * 100)}%   Ctrl + / Ctrl −", Theme.MUTED, DockStyle.Right);
+            var zoomLbl = StatusText($"Zoom {Theme.ZoomPercent}%", Theme.MUTED, DockStyle.Right);
             zoomLbl.Cursor = Cursors.Hand;
-            zoomLbl.Click += (s, e) => ChangeZoom(1f);   // klik = kembali ke 100%
+            zoomLbl.Click += (s, e) => ChangeZoom(Theme.DefaultZoom);   // klik = kembali ke 100%
+            _navTips.SetToolTip(zoomLbl, "Ctrl + / Ctrl − untuk mengubah ukuran tampilan. Klik untuk kembali ke 100%.");
             status.Controls.Add(zoomLbl);
-            status.Controls.Add(StatusText("●  Offline", Theme.SUCCESS, DockStyle.Left));
+            var localOnly = StatusText("●  Diproses di PC ini", Theme.SUCCESS, DockStyle.Left);
+            _navTips.SetToolTip(localOnly, "Berkas diproses di komputer ini dan tidak diunggah. Internet hanya dipakai saat Anda memakai “Buka dari link” atau membuka halaman kebijakan privasi / donasi.");
+            status.Controls.Add(localOnly);
 
             Controls.Add(right);
             Controls.Add(sidebar);
@@ -242,6 +278,15 @@ namespace DepupOfficeDesktop.Forms
                 _initialFocusHooked = true;
                 Shown += (s, e) => { if (_navItems.TryGetValue(_currentTab, out var n)) n.Focus(); };
             }
+        }
+
+        /// <summary>Jalur ringkas untuk bilah status: folder Dokumen pengguna ditulis "Dokumen\…".</summary>
+        private static string FriendlyPath(string path)
+        {
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (!string.IsNullOrEmpty(docs) && path.StartsWith(docs, StringComparison.OrdinalIgnoreCase))
+                return "Dokumen" + path.Substring(docs.Length);
+            return path;
         }
 
         private bool _initialFocusHooked;
@@ -255,12 +300,12 @@ namespace DepupOfficeDesktop.Forms
         /// <summary>Ganti zoom antarmuka (Ctrl + / Ctrl − / Ctrl 0) lalu bangun ulang tampilan.</summary>
         private void ChangeZoom(float z)
         {
-            if (Math.Abs(z - Theme.Zoom) < 0.001f) { Theme.Toast(this, $"Zoom {Math.Round(Theme.Zoom * 100)}%"); return; }
+            if (Math.Abs(z - Theme.Zoom) < 0.001f) { Theme.Toast(this, $"Zoom tampilan {Theme.ZoomPercent}%"); return; }
             Theme.SetZoom(z);
             Theme.SetDpi(DeviceDpi);
             _reflowOnly = true;
             try { RebuildShellForDpi(); } finally { _reflowOnly = false; }
-            Theme.Toast(this, $"Zoom tampilan {Math.Round(Theme.Zoom * 100)}%  •  Ctrl + / Ctrl − / Ctrl 0");
+            Theme.Toast(this, $"Zoom tampilan {Theme.ZoomPercent}%  ·  Ctrl + / Ctrl − / Ctrl 0");
         }
 
         /// <summary>Bangun ulang rangka & halaman (DPI monitor berubah atau tema berganti).</summary>
@@ -367,13 +412,13 @@ namespace DepupOfficeDesktop.Forms
         /// <summary>Judul layar (Android heading: judul 24sp tebal + keterangan abu).</summary>
         private Control CreateHeading(int width, string title, string? subtitle = null)
         {
-            var panel = new Panel { Width = width, Margin = new Padding(0, S(18), 0, S(14)) };
-            var t = L(title, Theme.FontDisplay(26f), Theme.TEXT, -S(2), 0);
+            var panel = new Panel { Width = width, Margin = new Padding(0, S(12), 0, S(10)) };
+            var t = L(title, Theme.FontDisplay(19f), Theme.TEXT, -S(1), 0);
             panel.Controls.Add(t);
             int y = t.PreferredHeight;
             if (subtitle != null)
             {
-                var font = Theme.FontBody(11f);
+                var font = Theme.FontBody(10f);
                 int sh = TextRenderer.MeasureText(subtitle, font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
                 panel.Controls.Add(L(subtitle, font, Theme.MUTED, 0, y + S(4), width, sh));
                 y += S(4) + sh;
@@ -598,22 +643,41 @@ namespace DepupOfficeDesktop.Forms
         {
             int w = GetContentWidth();
 
-            // Sapaan seperti Android: "Selamat siang," / "mau kerjakan apa?" + tanggal
-            var hello = new Panel { Width = w, Margin = new Padding(0, S(18), 0, S(2)) };
+            // Sapaan ringkas + tanggal: bagian atas layar dipakai untuk pekerjaan, bukan hiasan
+            var hello = new Panel { Width = w, Margin = new Padding(0, S(12), 0, S(6)) };
             int hour = DateTime.Now.Hour;
-            string greet = hour < 11 ? "Selamat pagi," : hour < 15 ? "Selamat siang," : hour < 18 ? "Selamat sore," : "Selamat malam,";
-            var l1 = L(greet, Theme.FontDisplay(22f), Theme.TEXT, -S(2), 0);
-            var l2 = L("mau kerjakan apa?", Theme.FontDisplay(22f), Theme.MUTED, -S(2), l1.PreferredHeight - S(4));
-            var l3 = L(DateTime.Now.ToString("dddd, d MMMM yyyy", new System.Globalization.CultureInfo("id-ID")),
-                Theme.FontBody(10.5f), Theme.MUTED, 0, l2.Top + l2.PreferredHeight + S(2));
-            hello.Controls.AddRange(new Control[] { l1, l2, l3 });
-            hello.Height = l3.Top + l3.PreferredHeight + S(2);
+            string greet = hour < 11 ? "Selamat pagi" : hour < 15 ? "Selamat siang" : hour < 18 ? "Selamat sore" : "Selamat malam";
+            var l1 = L(greet, Theme.FontDisplay(19f), Theme.TEXT, -S(1), 0);
+            var l2 = L(DateTime.Now.ToString("dddd, d MMMM yyyy", new System.Globalization.CultureInfo("id-ID")),
+                Theme.FontBody(10f), Theme.MUTED, 0, l1.PreferredHeight + S(1));
+            hello.Controls.AddRange(new Control[] { l1, l2 });
+            hello.Height = l2.Top + l2.PreferredHeight + S(2);
             p.Controls.Add(hello);
+
+            // Aksi cepat: satu baris ubin ringkas (menggantikan banner Scan besar dan pintasan "Buka berkas" di bawah)
+            // 4 ubin: satu baris di layar lebar, 2 × 2 di jendela sempit (tidak pernah menyisakan satu ubin sendirian)
+            int qGap = S(14), qCols = (w - qGap * 3) / 4 >= S(200) ? 4 : 2;
+            int qw = (w - qGap * (qCols - 1)) / qCols;
+            var quick = new Panel { Width = w, Margin = new Padding(0, S(4), 0, S(6)) };
+            var tiles = new[]
+            {
+                ActionTile(qw, CardIcon.Scan, "Scan dokumen", "Foto kertas jadi PDF", true, _ => StartScanFlow()),
+                ActionTile(qw, CardIcon.Folder, "Buka berkas", "Ctrl+O · seret berkas", false, _ => PickAndOpenSupportedFile(), OpenAnyMenu),
+                ActionTile(qw, CardIcon.DocAdd, "Dokumen baru", "Word, Excel, presentasi", false, NewDocumentMenu),
+                ActionTile(qw, CardIcon.Edit, "Edit PDF", "Teks, gambar, TTD", false, _ => StartPdfEditorFlow()),
+            };
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                tiles[i].Location = new Point(i % qCols * (qw + qGap), i / qCols * (tiles[i].Height + qGap));
+                quick.Controls.Add(tiles[i]);
+            }
+            quick.Height = tiles[^1].Bottom;
+            p.Controls.Add(quick);
 
             // Disematkan
             BuildHomePins(p, w);
 
-            // Baru dibuka: korsel sampul
+            // Baru dibuka: kartu dengan pratinjau halaman pertama
             var recentHdr = CreateSectionHeader("Baru dibuka", "Semua", w, () => { _docsMode = 0; SelectTab(TAB_DOCS); });
             _homeRecentHeader = recentHdr;
             p.Controls.Add(recentHdr);
@@ -625,52 +689,73 @@ namespace DepupOfficeDesktop.Forms
             p.Controls.Add(_homeRecentPanel);
             ShowHomeHistory(w);
 
-            // Kartu Scan: aksi utama (panel biru royal, sudut 24)
-            int pad = S(20);
-            int artW = w >= S(420) ? S(88) : 0;   // Android: art_scan_hero 88x119dp
-            var hero = new CardPanel { Width = w, CornerRadius = 24, BackColor = Theme.ACCENT, BorderColor = Theme.ACCENT, Margin = new Padding(0, S(16), 0, 0) };
-            int tw = Math.Max(1, w - pad * 2 - (artW > 0 ? artW + S(6) : 0));
-            var title = L("Scan dokumen", Theme.FontDisplay(16.5f), Color.White, pad, pad, tw, S(34), true);
-            const string desc = "Foto kertas jadi PDF rapi. Sudut otomatis diluruskan.";
-            var dfont = Theme.FontBody(10.5f);
-            int dh = TextRenderer.MeasureText(desc, dfont, new Size(tw, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + S(2);
-            var detail = L(desc, dfont, Color.FromArgb(0xD9, 255, 255, 255), pad, title.Bottom + S(4), tw, dh);
-            var start = new HeroButton("Mulai Scan", "camera") { Location = new Point(pad, detail.Bottom + S(14)) };
-            start.Click += (s, e) => RunGuarded(() => StartScanFlow());
-            hero.Controls.AddRange(new Control[] { title, detail, start });
-            hero.Height = start.Bottom + pad;
-            // ilustrasi desain pengguna yang sama dengan Android (HP memotret kertas di dalam bingkai pindai)
-            if (artW > 0) hero.Controls.Add(new IconGlyph("art_scan_hero", Color.White)
-            {
-                Bounds = new Rectangle(w - pad - artW, Math.Max(S(8), (hero.Height - S(119)) / 2), artW, S(119)),
-                AccessibleRole = AccessibleRole.Graphic
-            });
-            p.Controls.Add(hero);
-
             // Catatan
             BuildHomeNotes(p, w);
 
-            // Buka berkas: 4 pintasan sejajar
-            p.Controls.Add(CreateSectionHeader("Buka berkas", "", w));
-            var quick = new Panel { Width = w, Height = S(92), Margin = new Padding(0, S(8), 0, 0) };
-            var qs = new (string icon, Color fg, Color bg, string label, Action act)[]
-            {
-                ("pdf", Theme.RED, Theme.RED_BG, "PDF", () => PickAndOpenFile(Ui.FilterPdf)),
-                ("doc", Theme.SKY, Theme.SKY_BG, "Word", () => PickAndOpenFile("Word (*.docx;*.txt)|*.docx;*.txt")),
-                ("sheet", Theme.TEAL, Theme.TEAL_BG, "Excel", () => PickAndOpenFile(Ui.FilterSheets)),
-                ("folder", Theme.ACCENT_LIGHT, Theme.BLUE_BG, "Lainnya", OpenAnyMenu),
-            };
-            int qw = w / qs.Length;
-            for (int i = 0; i < qs.Length; i++)
-            {
-                var q = qs[i];
-                var b = new QuickOpen(q.icon, q.fg, q.label) { Bounds = new Rectangle(i * qw, 0, qw, S(92)) };
-                b.Click += (s, e) => RunGuarded(q.act);
-                quick.Controls.Add(b);
-            }
-            p.Controls.Add(quick);
-
             // Membuat dokumen ada di tab Buat; mengolah berkas ada di tab Alat (satu fitur, satu tempat).
+        }
+
+        /// <summary>
+        /// Ubin aksi cepat Beranda: ikon di kiri, judul tebal + keterangan. <paramref name="primary"/> = panel biru (aksi utama).
+        /// <paramref name="onMenu"/> (opsional) = menu klik kanan, mis. "Buka dari link".
+        /// </summary>
+        private Control ActionTile(int width, CardIcon icon, string title, string sub, bool primary, Action<Control> onClick, Action? onMenu = null)
+        {
+            var card = new CardPanel { Width = width, Height = S(74), CornerRadius = 18, Cursor = Cursors.Hand };
+            Color fg = primary ? Color.White : Theme.TEXT;
+            if (primary) { card.BackColor = Theme.ACCENT; card.BorderColor = Theme.ACCENT; }
+            Color ifg = primary ? Color.White : Theme.ACCENT_LIGHT, ibg = primary ? Color.FromArgb(0x2E, 255, 255, 255) : Theme.BLUE_BG;
+            if (!primary && StyleFor(title) is { } st) { icon = st.icon; ifg = st.fg; ibg = st.bg; }
+            int chip = S(40);
+            card.Controls.Add(new IconChip { Size = new Size(chip, chip), Radius = S(12), Bg = ibg, Fg = ifg, Icon = icon, Location = new Point(S(14), (card.Height - chip) / 2) });
+            int tx = S(14) + chip + S(12), tw = Math.Max(S(40), width - tx - S(12));
+            card.Controls.Add(L(title, Theme.FontLabel(10.5f, FontStyle.Bold), fg, tx, S(15), tw, S(22), true));
+            card.Controls.Add(L(sub, Theme.FontBody(9f), primary ? Color.FromArgb(0xDD, 255, 255, 255) : Theme.MUTED, tx, S(38), tw, S(20), true));
+            card.MakeAction(title, () => RunGuarded(() => onClick(card)));
+            if (onMenu != null)
+            {
+                void Menu(object? s, MouseEventArgs e) { if (e.Button == MouseButtons.Right) RunGuarded(onMenu); }
+                card.MouseUp += Menu;
+                foreach (Control c in card.Controls) c.MouseUp += Menu;
+            }
+            return card;
+        }
+
+        private void NewWord(string template = DocEditorForm.TEMPLATE_BLANK)
+        {
+            using var f = new DocEditorForm(templateKey: template);
+            f.ShowDialog(this);
+            RenderCurrentTab(preserveScroll: true);
+        }
+
+        private void NewSheet(string template = SheetEditorForm.TEMPLATE_BLANK)
+        {
+            using var f = new SheetEditorForm(templateKey: template);
+            f.ShowDialog(this);
+            RenderCurrentTab(preserveScroll: true);
+        }
+
+        private void OpenVault()
+        {
+            using var vf = new VaultForm();
+            vf.ShowDialog(this);
+            RenderCurrentTab(preserveScroll: true);
+        }
+
+        /// <summary>Menu "Dokumen baru": jenis dokumen kosong dan jalan pintas ke semua template.</summary>
+        private void NewDocumentMenu(Control anchor)
+        {
+            var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
+            var icons = new List<Image>();
+            Image Ico(string name, Color c) { var b = DepupIcons.Render(name, S(18), c); icons.Add(b); return b; }
+            m.Items.Add("Dokumen Word", Ico("doc", Theme.SKY), (_, _) => RunGuarded(() => NewWord()));
+            m.Items.Add("Spreadsheet Excel", Ico("sheet", Theme.TEAL), (_, _) => RunGuarded(() => NewSheet()));
+            m.Items.Add("Presentasi", Ico("slides", Theme.AMBER), (_, _) => RunGuarded(() => OpenSlides(SlideDeck.TEMPLATE_BLANK)));
+            m.Items.Add("Catatan", Ico("note", Theme.AMBER), (_, _) => RunGuarded(() => OpenNote(-1)));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Semua templat…", null, (_, _) => SelectTab(TAB_CREATE));
+            m.Closed += (_, _) => BeginInvoke(new Action(() => { m.Dispose(); foreach (var i in icons) i.Dispose(); }));
+            m.Show(anchor, new Point(S(14), anchor.Height - S(6)));
         }
 
         /// <summary>"Lainnya": berkas apa pun, atau dari link.</summary>
@@ -699,11 +784,17 @@ namespace DepupOfficeDesktop.Forms
         }
 
         /// <summary>Kartu sampul (Android coverCard): wadah lembut dengan ikon kategori, judul &amp; keterangan di bawah.</summary>
-        private Control CoverCard(int width, string icon, Color fg, string? badge, string title, string sub, Action onClick)
+        private Control CoverCard(int width, string icon, Color fg, string? badge, string title, string sub, Action onClick, string? previewPath = null)
         {
             int coverH = (int)(width * 0.62f) - S(16);
             var card = new CardPanel { Width = width, CornerRadius = 20, Cursor = Cursors.Hand, Padding = Padding.Empty };
             var cover = new CoverArt(icon, fg, badge) { Bounds = new Rectangle(S(8), S(8), width - S(16), coverH) };
+            if (previewPath != null)
+            {
+                // pratinjau halaman pertama dibuat di latar (hanya di memori); sampai siap, kartu memakai ikon jenis berkas
+                if (ThumbCache.TryGet(previewPath, out var ready)) cover.Thumbnail = ready;
+                else ThumbCache.Request(previewPath, this, bmp => { if (!cover.IsDisposed) cover.Thumbnail = bmp; });
+            }
             card.Controls.Add(cover);
             card.Controls.Add(L(title, Theme.FontLabel(10.5f, FontStyle.Bold), Theme.TEXT, S(14), cover.Bottom + S(10), width - S(28), S(22), true));
             card.Controls.Add(L(sub, Theme.FontBody(9.75f), Theme.MUTED, S(14), cover.Bottom + S(32), width - S(28), S(20), true));
@@ -1197,10 +1288,10 @@ namespace DepupOfficeDesktop.Forms
             foreach (var e in recent.Take(perRow))
             {
                 var (label, fg, _) = AppStorage.TypeBadgeOf(e.FileType, e.FileName);
-                string icon = label switch { "PDF" => "pdf", "DOCX" => "doc", "XLSX" => "sheet", "IMG" => "image", _ => "folder" };
+                string icon = label switch { "PDF" => "pdf", "DOCX" => "doc", "XLSX" => "sheet", "PPTX" => "slides", "IMG" => "image", _ => "folder" };
                 long ts = new DateTimeOffset(DateTime.SpecifyKind(e.LastOpenedUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
                 var path = e.FilePath;
-                var card = CoverCard(cw, icon, fg, label, e.FileName, AppStorage.RelTime(ts), () => OpenDocument(path));
+                var card = CoverCard(cw, icon, fg, label, e.FileName, AppStorage.RelTime(ts), () => OpenDocument(path), path);
                 card.ContextMenuStrip = FileMenu(path);
                 card.Location = new Point(x, 0);
                 row.Controls.Add(card);
@@ -1257,25 +1348,25 @@ namespace DepupOfficeDesktop.Forms
         private void BuildCreateTab(FlowLayoutPanel p)
         {
             int w = GetContentWidth();
-            p.Controls.Add(CreateHeading(w, "Buat", "Dokumen baru, template, dan dokumen usaha. Semua dibuat di PC Anda."));
+            p.Controls.Add(CreateHeading(w, "Buat", "Dokumen baru, templat, dan dokumen usaha. Semua dibuat di PC Anda."));
 
-            void OpenWord(string tpl) { using var f = new DocEditorForm(templateKey: tpl); f.ShowDialog(this); RenderCurrentTab(); }
-            void OpenSheet(string tpl) { using var f = new SheetEditorForm(templateKey: tpl); f.ShowDialog(this); RenderCurrentTab(); }
+            void OpenWord(string tpl) => NewWord(tpl);
+            void OpenSheet(string tpl) => NewSheet(tpl);
 
             p.Controls.Add(CreateSectionHeader("Dokumen baru", "", w));
             p.Controls.Add(CreateGrid(w, 240,
                 tw => CreateFeatureTile(tw, "Dokumen Word", "Halaman kosong, editor ala Word (A4/Letter/F4)", "", Theme.SKY, Theme.SKY_BG, () => OpenWord(DocEditorForm.TEMPLATE_BLANK)),
                 tw => CreateFeatureTile(tw, "Spreadsheet Excel", "Tabel dengan rumus =SUM, mata uang Rp", "", Theme.TEAL, Theme.TEAL_BG, () => OpenSheet(SheetEditorForm.TEMPLATE_BLANK)),
-                tw => CreateFeatureTile(tw, "Presentasi PowerPoint", "Slide, tema, gambar & bentuk → .pptx / PDF", "", Theme.AMBER, Theme.AMBER_BG, () => OpenSlides(SlideDeck.TEMPLATE_BLANK)),
+                tw => CreateFeatureTile(tw, "Presentasi", "Slide, tema, gambar & bentuk → .pptx / PDF", "", Theme.AMBER, Theme.AMBER_BG, () => OpenSlides(SlideDeck.TEMPLATE_BLANK)),
                 tw => CreateFeatureTile(tw, "PDF dari teks", "Ketik catatan, otomatis jadi PDF A4 rapi", "", Theme.RED, Theme.RED_BG, QuickTextToPdfDialog)));
 
-            p.Controls.Add(CreateSectionHeader("Template", "", w));
+            p.Controls.Add(CreateSectionHeader("Templat", "", w));
             p.Controls.Add(CreateGrid(w, 240,
-                tw => CreateFeatureTile(tw, "Surat Lamaran Kerja", "Template resmi HRD siap edit", "", Theme.SKY, Theme.SKY_BG, () => OpenWord(DocEditorForm.TEMPLATE_SURAT)),
+                tw => CreateFeatureTile(tw, "Surat lamaran kerja", "Templat resmi HRD siap edit", "", Theme.SKY, Theme.SKY_BG, () => OpenWord(DocEditorForm.TEMPLATE_SURAT)),
                 tw => CreateFeatureTile(tw, "CV / Resume", "Curriculum Vitae terstruktur", "", Theme.SKY, Theme.SKY_BG, () => OpenWord(DocEditorForm.TEMPLATE_CV)),
-                tw => CreateFeatureTile(tw, "Rekap Kehadiran", "Tabel Excel presensi karyawan / siswa", "", Theme.TEAL, Theme.TEAL_BG, () => OpenSheet(SheetEditorForm.TEMPLATE_PRESENSI)),
-                tw => CreateFeatureTile(tw, "Presentasi Tugas", "Judul, pendahuluan, pembahasan, kesimpulan", "", Theme.AMBER, Theme.AMBER_BG, () => OpenSlides(SlideDeck.TEMPLATE_SCHOOL)),
-                tw => CreateFeatureTile(tw, "Proposal Usaha", "Masalah, solusi, pasar, rencana biaya", "", Theme.AMBER, Theme.AMBER_BG, () => OpenSlides(SlideDeck.TEMPLATE_PITCH))));
+                tw => CreateFeatureTile(tw, "Rekap kehadiran", "Tabel Excel presensi karyawan / siswa", "", Theme.TEAL, Theme.TEAL_BG, () => OpenSheet(SheetEditorForm.TEMPLATE_PRESENSI)),
+                tw => CreateFeatureTile(tw, "Presentasi tugas", "Judul, pendahuluan, pembahasan, kesimpulan", "", Theme.AMBER, Theme.AMBER_BG, () => OpenSlides(SlideDeck.TEMPLATE_SCHOOL)),
+                tw => CreateFeatureTile(tw, "Proposal usaha", "Masalah, solusi, pasar, rencana biaya", "", Theme.AMBER, Theme.AMBER_BG, () => OpenSlides(SlideDeck.TEMPLATE_PITCH))));
 
             p.Controls.Add(CreateSectionHeader("Surat organisasi & warga", "Karang Taruna • RT/RW • Panitia", w));
             p.Controls.Add(CreateGrid(w, 240, DocEditorForm.OrgTemplates.Select(t =>
@@ -1283,11 +1374,11 @@ namespace DepupOfficeDesktop.Forms
 
             p.Controls.Add(CreateSectionHeader("Usaha & UMKM", "", w));
             p.Controls.Add(CreateGrid(w, 240,
-                tw => CreateFeatureTile(tw, "Nota / Kuitansi Toko", "Nomor otomatis, hitung total, stempel toko", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, InvoiceFlow),
-                tw => CreateFeatureTile(tw, "Katalog Produk", "Katalog jualan / portofolio dengan foto", "", Theme.INDIGO, Theme.INDIGO_BG, CatalogFlow),
-                tw => CreateFeatureTile(tw, "Jadwal & Agenda", "Perencana tugas siap cetak", "", Theme.TEAL, Theme.TEAL_BG, ScheduleFlow),
-                tw => CreateFeatureTile(tw, "Label Harga & Barcode", "Code 128, EAN-13, QR • lembar A4", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, PriceTagFlow),
-                tw => CreateFeatureTile(tw, "Pembuat Pasfoto", "2×3, 3×4, 4×6 • latar merah/biru • cetak A4", "", Theme.INDIGO, Theme.INDIGO_BG, IdPhotoFlow),
+                tw => CreateFeatureTile(tw, "Nota / kuitansi toko", "Nomor otomatis, hitung total, stempel toko", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, InvoiceFlow),
+                tw => CreateFeatureTile(tw, "Katalog produk", "Katalog jualan / portofolio dengan foto", "", Theme.INDIGO, Theme.INDIGO_BG, CatalogFlow),
+                tw => CreateFeatureTile(tw, "Jadwal & agenda", "Perencana tugas siap cetak", "", Theme.TEAL, Theme.TEAL_BG, ScheduleFlow),
+                tw => CreateFeatureTile(tw, "Label harga & barcode", "Code 128, EAN-13, QR • lembar A4", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, PriceTagFlow),
+                tw => CreateFeatureTile(tw, "Pembuat pasfoto", "2×3, 3×4, 4×6 • latar merah/biru • cetak A4", "", Theme.INDIGO, Theme.INDIGO_BG, IdPhotoFlow),
                 tw => CreateFeatureTile(tw, "Grafik dari Excel", "Batang, lingkaran, garis → PDF laporan", "", Theme.TEAL, Theme.TEAL_BG, ChartFlow)));
         }
 
@@ -1302,7 +1393,7 @@ namespace DepupOfficeDesktop.Forms
             {
                 using var ofd = new OpenFileDialog
                 {
-                    Title = "Pilih Berkas PDF atau Gambar",
+                    Title = "Pilih berkas PDF atau gambar",
                     Filter = "PDF & Gambar (*.pdf;*.jpg;*.jpeg;*.png)|*.pdf;*.jpg;*.jpeg;*.png"
                 };
                 if (ofd.ShowDialog(this) == DialogResult.OK)
@@ -1329,8 +1420,8 @@ namespace DepupOfficeDesktop.Forms
                 tw => CreateFeatureTile(tw, "Pisah PDF", "Ambil halaman tertentu", "", Theme.RED, Theme.RED_BG, SplitPdfFlow),
                 tw => CreateFeatureTile(tw, "Susun halaman", "Urutkan, putar, atau hapus halaman", "", Theme.RED, Theme.RED_BG, OrganizePdfFlow),
                 tw => CreateFeatureTile(tw, "Hapus halaman kosong", "Periksa dan pilih halaman kosong sebelum menyimpan salinan", "", Theme.RED, Theme.RED_BG, RemoveBlankPagesFlow),
-                tw => CreateFeatureTile(tw, "Nomor Halaman PDF", "Tambahkan Hal X dari Y & Header", "", Theme.RED, Theme.RED_BG, PageNumberFlow),
-                tw => CreateFeatureTile(tw, "Kompres PDF Presisi", "Target < 200 KB / 500 KB / 1 MB", "CPNS", Theme.RED, Theme.RED_BG, CompressPdfFlow),
+                tw => CreateFeatureTile(tw, "Nomor halaman PDF", "Tambahkan Hal X dari Y & Header", "", Theme.RED, Theme.RED_BG, PageNumberFlow),
+                tw => CreateFeatureTile(tw, "Kompres PDF presisi", "Target < 200 KB / 500 KB / 1 MB", "CPNS", Theme.RED, Theme.RED_BG, CompressPdfFlow),
                 tw => CreateFeatureTile(tw, "Ambil gambar", "Simpan foto di dalam PDF", "", Theme.RED, Theme.RED_BG, ExtractPdfImagesFlow),
                 tw => CreateFeatureTile(tw, "Edit PDF", "Ubah teks, tambah gambar & tanda tangan", "Baru", Theme.RED, Theme.RED_BG, StartPdfEditorFlow),
                 tw => CreateFeatureTile(tw, "Coret-coret PDF", "Tulis dengan pena, stabilo, catatan, dan tanda tangan", "", Theme.RED, Theme.RED_BG, () => StartPdfEditorFlow(annotate: true)),
@@ -1345,8 +1436,8 @@ namespace DepupOfficeDesktop.Forms
                 tw => CreateFeatureTile(tw, "PDF ke JPG", "Simpan setiap halaman sebagai gambar", "", Theme.RED, Theme.RED_BG, PdfToJpgFlow),
                 tw => CreateFeatureTile(tw, "Gambar ke PDF", "Gabung foto jadi satu PDF", "", Theme.SKY, Theme.SKY_BG, ImagesToSinglePdfFlow),
                 tw => CreateFeatureTile(tw, "Konversi massal", "Banyak foto jadi PDF terpisah", "", Theme.SKY, Theme.SKY_BG, BatchImagesToPdfFlow),
-                tw => CreateFeatureTile(tw, "EXE ke PDF", "Ambil PDF dari berkas .exe (PDF to EXE)", "", Theme.SKY, Theme.SKY_BG, ExeToPdfFlow),
-                tw => CreateFeatureTile(tw, "Slideshow presentasi", "PPTX / PDF layar penuh, laser & timer", "", Theme.SKY, Theme.SKY_BG, SlideshowFlow)));
+                tw => CreateFeatureTile(tw, "EXE ke PDF", "Ambil PDF dari .exe milik Anda sendiri", "", Theme.SKY, Theme.SKY_BG, ExeToPdfFlow),
+                tw => CreateFeatureTile(tw, "Putar presentasi", "PPTX / PDF layar penuh, laser & timer", "", Theme.SKY, Theme.SKY_BG, SlideshowFlow)));
 
             p.Controls.Add(CreateSectionHeader("Gambar & foto", "", w));
             p.Controls.Add(CreateGrid(w, 240,
@@ -1360,14 +1451,14 @@ namespace DepupOfficeDesktop.Forms
 
             p.Controls.Add(CreateSectionHeader("Tanda tangan & keamanan", "", w));
             p.Controls.Add(CreateGrid(w, 240,
-                tw => CreateFeatureTile(tw, "Pustaka TTD & Stempel", "Kelola & simpan tanda tangan & stempel", "", Theme.SUCCESS, Theme.SUCCESS_BG, () => Ui.PickStamp(this, manageOnly: true)),
+                tw => CreateFeatureTile(tw, "Pustaka TTD & stempel", "Kelola & simpan tanda tangan & stempel", "", Theme.SUCCESS, Theme.SUCCESS_BG, () => Ui.PickStamp(this, manageOnly: true)),
                 tw => CreateFeatureTile(tw, "Tanda tangan PDF", "Goreskan TTD lalu tempel ke halaman", "", Theme.SUCCESS, Theme.SUCCESS_BG, SignExistingPdfFlow),
                 tw => CreateFeatureTile(tw, "Dokumen Terlindungi", "Password, anti-kopi, anti-cetak & sampul DepUp", "Utama", Theme.ACCENT_LIGHT, Theme.BLUE_BG, ProtectedDocFlow),
-                tw => CreateFeatureTile(tw, "Password PDF AES-256", "Kunci PDF tanpa mengubah jadi gambar", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, PasswordPdfFlow),
-                tw => CreateFeatureTile(tw, "Anti-kopi & anti-cetak", "Bisa dibuka, tapi salin/cetak dikunci", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, RestrictPdfFlow),
+                tw => CreateFeatureTile(tw, "Password PDF", "Kunci PDF tanpa mengubah jadi gambar", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, PasswordPdfFlow),
+                tw => CreateFeatureTile(tw, "Anti-kopi & anti-cetak", "Bisa dibuka, salin/cetak dibatasi", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, RestrictPdfFlow),
                 tw => CreateFeatureTile(tw, "Kunci berkas", "Enkripsi ke Brankas AES-256", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, () =>
                 {
-                    using var ofd = new OpenFileDialog { Title = "Pilih Berkas untuk Dienkripsi ke Brankas", Filter = "Semua Berkas (*.*)|*.*" };
+                    using var ofd = new OpenFileDialog { Title = "Pilih berkas untuk dienkripsi ke Brankas", Filter = "Semua Berkas (*.*)|*.*" };
                     if (ofd.ShowDialog(this) == DialogResult.OK) LockFileIntoVaultFlow(ofd.FileName);
                 }),
                 tw => CreateFeatureTile(tw, "QR Code", "Pindai dari gambar atau buat QR", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, ShowQrManagerDialog)));
@@ -1380,7 +1471,7 @@ namespace DepupOfficeDesktop.Forms
                 tw => CreateFeatureTile(tw, "Simpan salinan", "Salin berkas ke folder Salinan milik Depup Office", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, SaveDocumentCopyFlow),
                 tw => CreateFeatureTile(tw, "Salin untuk dibagikan", "Tempel ke WhatsApp Desktop, email, atau folder", "", Theme.SUCCESS, Theme.SUCCESS_BG, () =>
                 {
-                    using var ofd = new OpenFileDialog { Title = "Pilih Berkas untuk Dibagikan", Filter = "Semua Berkas (*.*)|*.*" };
+                    using var ofd = new OpenFileDialog { Title = "Pilih berkas untuk dibagikan", Filter = "Semua Berkas (*.*)|*.*" };
                     if (ofd.ShowDialog(this) == DialogResult.OK) ShareFilePath(ofd.FileName);
                 })));
         }
@@ -1392,12 +1483,7 @@ namespace DepupOfficeDesktop.Forms
             var vaultFiles = VaultManager.ListEncryptedFiles();
             var outFiles = AppStorage.GetOutFiles(includeImages: true);
 
-            // ---- Kepala: logo + nama + status offline ----
-            var head = new Panel { Width = w, Height = S(96), Margin = new Padding(0, S(20), 0, S(4)) };
-            head.Controls.Add(new LogoTile { Size = new Size(S(64), S(64)), Location = new Point(0, S(12)) });
-            head.Controls.Add(L("DEPUP OFFICE", Theme.FontDisplay(22f), Theme.TEXT, S(80), S(10)));
-            head.Controls.Add(new Pill { Text = "100% offline · berkas tidak diunggah", Dot = Theme.SUCCESS, Fg = Theme.SUCCESS, Bg = Theme.SUCCESS_BG, Font = Theme.FontLabel(9f), Location = new Point(S(80), S(52)) });
-            p.Controls.Add(head);
+            p.Controls.Add(CreateHeading(w, "Pengaturan", "Tampilan, keamanan, penyimpanan, dan format bawaan dokumen."));
 
             Control Left(int cw)
             {
@@ -1409,7 +1495,7 @@ namespace DepupOfficeDesktop.Forms
                 Section("Keamanan");
                 Add(CreateListCard(cw, new[]
                 {
-                    Row(CardIcon.Lock, Theme.ACCENT_LIGHT, Theme.BLUE_BG, "Brankas pribadi", $"{vaultFiles.Count} berkas · terkunci PIN, AES-256-GCM", () => { using var vf = new VaultForm(); vf.ShowDialog(this); RenderCurrentTab(); }),
+                    Row(CardIcon.Lock, Theme.ACCENT_LIGHT, Theme.BLUE_BG, "Brankas pribadi", $"{vaultFiles.Count} berkas · terkunci PIN, AES-256-GCM", OpenVault),
                     Row(CardIcon.Shield, Theme.SUCCESS, Theme.SUCCESS_BG, "Privasi & tentang aplikasi", "Bagaimana data Anda dijaga", OpenPrivacyPolicyForm),
                 }));
 
@@ -1420,6 +1506,7 @@ namespace DepupOfficeDesktop.Forms
                 Section("Penyimpanan");
                 var st = new CardPanel { Width = cw, CornerRadius = 22 };
                 st.Controls.Add(L("Dipakai Depup Office", Theme.FontLabel(10.5f), Theme.TEXT, S(20), S(18)));
+                long otherUsed = Math.Max(0, total - free - outSize - vaultSize);
                 Label RightText(string text, Font font, Color color, int top)
                 {
                     var lbl = L(text, font, color, 0, top);
@@ -1428,19 +1515,22 @@ namespace DepupOfficeDesktop.Forms
                     return lbl;
                 }
                 st.Controls.Add(RightText(AppStorage.FmtSize(vaultSize + outSize), Theme.FontLabel(10.5f), Theme.TEXT, S(18)));
+                // bilah = kapasitas disk PC: bagian Depup (biru/ungu) tampil sebagai irisan kecil, bukan bilah penuh
                 st.Controls.Add(new StackedStorageBar
                 {
                     Location = new Point(S(20), S(52)),
                     Size = new Size(cw - S(40), S(10)),
                     TrackColor = Theme.SURFACE2,
-                    Parts = new List<(long, Color)> { (outSize, Theme.ACCENT), (vaultSize, Theme.INDIGO) }   // 0 B = tanpa potongan
+                    Total = total,
+                    Parts = new List<(long, Color)> { (outSize, Theme.ACCENT), (vaultSize, Theme.INDIGO), (otherUsed, Theme.LINE_STRONG) }   // 0 B = tanpa potongan
                 });
                 int ly = S(76);
                 foreach (var (dot, text, val) in new[]
                 {
                     (Theme.ACCENT, $"Hasil olahan ({outFiles.Count} berkas)", AppStorage.FmtSize(outSize)),
                     (Theme.INDIGO, "Brankas", AppStorage.FmtSize(vaultSize)),
-                    (Theme.LINE_STRONG, "Sisa ruang PC", $"{AppStorage.FmtGb(free)} dari {AppStorage.FmtGb(total)}")
+                    (Theme.LINE_STRONG, "Dipakai aplikasi lain", total > 0 ? AppStorage.FmtGb(otherUsed) : "–"),
+                    (Theme.SURFACE3, "Ruang kosong", total > 0 ? $"{AppStorage.FmtGb(free)} dari {AppStorage.FmtGb(total)}" : "–")
                 })
                 {
                     var v = RightText(val, Theme.FontBody(9.5f), Theme.MUTED, ly);
@@ -1455,6 +1545,16 @@ namespace DepupOfficeDesktop.Forms
                 st.Controls.Add(bSee);
                 st.Height = bSee.Bottom + S(20);
                 Add(st);
+
+                // di kolom kiri agar tinggi dua kolom seimbang
+                Section("Sistem");
+                Add(CreateListCard(cw, new[]
+                {
+                    Row(CardIcon.Restore, Theme.INDIGO, Theme.INDIGO_BG, "Pemulihan otomatis",
+                        AppStorage.Config.AutoRecover ? "Aktif · perubahan yang belum disimpan bisa dipulihkan" : "Nonaktif", ShowRecoverySettings),
+                    Row(CardIcon.Folder, Theme.ACCENT_LIGHT, Theme.BLUE_BG, "Buka berkas dari Explorer",
+                        SafeIsRegistered() ? "Terdaftar di menu Buka dengan" : "Tambahkan Depup Office ke menu Buka dengan", ShowFileAssociationDialog),
+                }));
                 col.Height = y;
                 return col;
             }
@@ -1487,20 +1587,21 @@ namespace DepupOfficeDesktop.Forms
                 // Ukuran tampilan (zoom antarmuka, seperti VS Code)
                 int zy = segGlass.Bottom + S(22);
                 tc.Controls.Add(L("Ukuran tampilan", Theme.FontLabel(10.5f), Theme.TEXT, S(20), zy));
-                tc.Controls.Add(L("Perbesar / perkecil semua tombol & tulisan. Pintasan: Ctrl + , Ctrl − , Ctrl 0.", Theme.FontBody(9.5f), Theme.MUTED, S(20), zy + S(24), cw - S(40), S(40)));
+                tc.Controls.Add(L("Perbesar atau perkecil semua tombol dan tulisan. Pintasan: Ctrl\u00A0+ · Ctrl\u00A0− · Ctrl\u00A00.", Theme.FontBody(9.5f), Theme.MUTED, S(20), zy + S(24), cw - S(40), S(40)));
                 var bMinus = Theme.CreateButton("−", false, Theme.TEXT, S(42), S(52));
                 bMinus.Font = Theme.FontHead(13f);
                 bMinus.Location = new Point(S(20), zy + S(70));
                 bMinus.Click += (s, e) => ChangeZoom(Theme.NextZoom(-1));
-                var zVal = L($"{Math.Round(Theme.Zoom * 100)}%", Theme.FontHead(12f), Theme.TEXT, bMinus.Right + S(6), zy + S(70), S(70), S(42));
+                var zVal = L($"{Theme.ZoomPercent}%", Theme.FontHead(12f), Theme.TEXT, bMinus.Right + S(6), zy + S(70), S(70), S(42));
                 zVal.TextAlign = ContentAlignment.MiddleCenter;
                 var bPlus = Theme.CreateButton("+", false, Theme.TEXT, S(42), S(52));
                 bPlus.Font = Theme.FontHead(13f);
                 bPlus.Location = new Point(zVal.Right + S(6), zy + S(70));
                 bPlus.Click += (s, e) => ChangeZoom(Theme.NextZoom(+1));
-                var bReset = Theme.CreateButton("Reset 100%", false, Theme.ACCENT, S(42), S(130));
+                var bReset = Theme.CreateButton("Kembali ke 100%", false, Theme.ACCENT, S(42), S(150));
                 bReset.Location = new Point(bPlus.Right + S(12), zy + S(70));
-                bReset.Click += (s, e) => ChangeZoom(1f);
+                bReset.Enabled = Theme.ZoomPercent != 100;
+                bReset.Click += (s, e) => ChangeZoom(Theme.DefaultZoom);
                 tc.Controls.AddRange(new Control[] { bMinus, zVal, bPlus, bReset });
                 tc.Height = bMinus.Bottom + S(20);
                 Add(tc);
@@ -1524,7 +1625,7 @@ namespace DepupOfficeDesktop.Forms
             }
 
             p.Controls.Add(CreateTwoColumns(w, Left, Right, 900));
-            var ver = L($"Depup Office Desktop versi {Theme.AppVersion}", Theme.FontBody(9.5f), Theme.MUTED, 0, 0, w, S(24));
+            var ver = L($"Depup Office versi {Theme.AppVersion}  ·  berkas diproses di PC ini, tidak diunggah", Theme.FontBody(9.5f), Theme.MUTED, 0, 0, w, S(24));
             ver.TextAlign = ContentAlignment.MiddleCenter;
             ver.Margin = new Padding(0, S(24), 0, 0);
             p.Controls.Add(ver);
@@ -1592,6 +1693,7 @@ namespace DepupOfficeDesktop.Forms
             if (ext is ".pdf") return CardIcon.Pdf;
             if (ext is ".docx" or ".doc" or ".txt") return CardIcon.Word;
             if (ext is ".xlsx" or ".xls" or ".csv") return CardIcon.Excel;
+            if (ext is ".pptx") return CardIcon.Slides;
             if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp") return CardIcon.Image;
             return label switch { "PDF" => CardIcon.Pdf, "DOCX" => CardIcon.Word, "XLSX" => CardIcon.Excel, "IMG" => CardIcon.Image, _ => CardIcon.Pdf };
         }
@@ -1600,7 +1702,7 @@ namespace DepupOfficeDesktop.Forms
         {
             using var ofd = new OpenFileDialog
             {
-                Title = "Pilih Berkas untuk Dicetak",
+                Title = "Pilih berkas untuk dicetak",
                 Filter = "PDF & Gambar (*.pdf;*.jpg;*.jpeg;*.png;*.bmp)|*.pdf;*.jpg;*.jpeg;*.png;*.bmp"
             };
             if (ofd.ShowDialog(this) != DialogResult.OK) return;
@@ -1644,7 +1746,7 @@ namespace DepupOfficeDesktop.Forms
             }
         }
 
-        private static string GetReaderThemeName(int t) => t switch { 1 => "Malam", 2 => "Sepia", 3 => "Eye-Care", _ => "Siang" };
+        private static string GetReaderThemeName(int t) => Theme.ReaderThemeName(t);
 
     }
 }

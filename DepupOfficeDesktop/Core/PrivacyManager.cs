@@ -18,8 +18,12 @@ namespace DepupOfficeDesktop.Core
         public const string OfficialGithubUrl = "https://github.com/MeledakCik/DepupOffice";
 
         public const string ComplianceSummaryText =
-            "Depup Office Desktop v4.4.3 - FREE, Offline, Zero Cloud Upload. " +
+            $"{Theme.AppName} versi {Theme.AppVersion} — gratis. Berkas diproses di PC ini dan tidak diunggah; internet hanya dipakai untuk " +
+            "\"Buka dari link\" dan halaman kebijakan privasi. " +
             "Donasi sukarela via https://saweria.co/depupdonate (tidak membuka fitur premium, diproses di luar aplikasi)";
+
+        /// <summary>Penanda revisi privacy.html: salinan di Documents tanpa penanda ini diganti versi terbaru.</summary>
+        internal const string PrivacyRevisionMarker = "depup-privacy-rev:3";
 
         /// <summary>
         /// Mengembalikan path lengkap Documents\DepupOffice\privacy.html
@@ -42,9 +46,9 @@ namespace DepupOfficeDesktop.Core
             try
             {
                 string targetPath = GetPrivacyHtmlPath();
-                // salinan lama (URL kebijakan lama) diganti versi terbaru
+                // salinan revisi lama diganti versi terbaru
                 if (File.Exists(targetPath) && new FileInfo(targetPath).Length > 100 &&
-                    File.ReadAllText(targetPath).Contains("depupstudio.com/office/privacy-policy"))
+                    File.ReadAllText(targetPath).Contains(PrivacyRevisionMarker))
                     return;
 
                 string bundledPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "privacy.html");
@@ -74,9 +78,10 @@ namespace DepupOfficeDesktop.Core
         public const string DefaultPrivacyHtmlResource = @"<!DOCTYPE html>
 <html lang=""id"">
 <head>
+<!-- depup-privacy-rev:3 -->
 <meta charset=""UTF-8"">
 <meta name=""viewport"" content=""width=device-width, initial-scale=1.0"">
-<title>Kebijakan Privasi - depup Office Desktop</title>
+<title>Kebijakan Privasi — Depup Office</title>
 <meta name=""description"" content=""Privacy Policy for Depup Office Desktop"">
 <style>
   :root{--bg:#F5F6FA;--surface:#FFFFFF;--text:#151823;--muted:#535A6C;--primary:#4338CA;--line:#D5D9E3;--ok:#15703A;--okbg:#DCF5E4}
@@ -100,14 +105,14 @@ namespace DepupOfficeDesktop.Core
 <body>
 <div class=""container"">
   <div class=""badge"">Tanpa akun · tanpa iklan · tanpa analitik</div>
-  <h1>Kebijakan Privasi depup Office</h1>
+  <h1>Kebijakan Privasi Depup Office</h1>
   <div class=""meta"">
-    Berlaku sejak 25 November 2026 · Pengembang: Depup Studio (<a href=""mailto:depupdev@gmail.com"">depupdev@gmail.com</a>)<br>
+    Diperbarui 8 Desember 2026 · Pengembang: Depup Studio (<a href=""mailto:depupdev@gmail.com"">depupdev@gmail.com</a>)<br>
     Versi resmi &amp; terbaru: <a href=""https://depupstudio.com/office/privacy-policy"">depupstudio.com/office/privacy-policy</a>
   </div>
 
   <div class=""box"">
-    <strong>Ringkasnya:</strong> depup Office tidak mengumpulkan data pribadi. Dokumen, scan, dan catatan diproses dan disimpan di komputer Anda. Internet hanya dipakai untuk mengunduh link yang Anda tempelkan ke aplikasi dan setujui, serta menampilkan versi terbaru kebijakan ini.
+    <strong>Ringkasnya:</strong> Depup Office tidak mengumpulkan data pribadi. Dokumen, scan, dan catatan diproses dan disimpan di komputer Anda, tidak diunggah. Internet hanya dipakai untuk mengunduh link yang Anda tempelkan ke aplikasi dan setujui, serta menampilkan versi terbaru kebijakan ini.
   </div>
 
   <h2>1. Data yang kami kumpulkan</h2>
@@ -115,12 +120,12 @@ namespace DepupOfficeDesktop.Core
   <ul>
     <li>Dokumen, PDF, dan hasil scan disimpan di folder <em>Documents\DepupOffice</em>.</li>
     <li>Catatan, riwayat berkas, berkas yang disematkan, dan pengaturan disimpan lokal di <em>%LocalAppData%\DepupOfficeDesktop</em>.</li>
-    <li>Berkas di Brankas dienkripsi AES-256-GCM dan dikunci PIN.</li>
+    <li>Berkas di Brankas dienkripsi AES-256-GCM. Kuncinya dibungkus PIN Anda (PBKDF2-SHA256, 600.000 iterasi) dan perlindungan data Windows (DPAPI) untuk akun Anda, jadi Brankas hanya terbuka dengan PIN yang benar. PIN yang terlupa tidak bisa dipulihkan, juga oleh kami. Setelah 5 kali PIN salah berturut-turut, ada jeda yang makin lama.</li>
   </ul>
 
   <h2>2. Kapan aplikasi memakai internet</h2>
   <table>
-    <tr><td><b>Buka dari link</b>Anda menempelkan atau menyeret link berkas (Google Drive/Docs, share.google, LMS) ke depup Office lalu menekan “Unduh &amp; buka”. Berkas diunduh lewat HTTPS dari server pemilik link, tanpa cookie atau data akun Anda.</td></tr>
+    <tr><td><b>Buka dari link</b>Anda menempelkan atau menyeret link berkas (Google Drive/Docs, share.google, LMS) ke Depup Office lalu menekan “Unduh &amp; buka”. Berkas diunduh lewat HTTPS dari server pemilik link, tanpa cookie atau data akun Anda.</td></tr>
     <tr><td><b>Kebijakan privasi</b>Jendela Kebijakan Privasi memuat versi terbaru dari depupstudio.com; bila offline, salinan lokal ini yang ditampilkan.</td></tr>
     <tr><td><b>Donasi</b>Tombol dukungan hanya membuka saweria.co di browser.</td></tr>
   </table>
@@ -134,7 +139,9 @@ namespace DepupOfficeDesktop.Core
   </ul>
 
   <h2>4. Dokumen Terlindungi</h2>
-  <p>Isinya dienkripsi AES-256-GCM dengan kunci dari kode akses pembuat dokumen. Kode tidak pernah dikirim ke server; bila Anda memilih “ingat kode”, kode disimpan terenkripsi dengan perlindungan data Windows (DPAPI) untuk akun Windows Anda saja. Tangkapan dan rekam layar diblokir saat dokumen terbuka.</p>
+  <p>Isinya dienkripsi AES-256-GCM dengan kunci dari kode akses pembuat dokumen. Kode tidak pernah dikirim ke server; bila Anda memilih “ingat kode”, kode disimpan terenkripsi dengan perlindungan data Windows (DPAPI) untuk akun Windows Anda saja. Aplikasi tangkapan dan rekam layar diblokir saat dokumen terbuka, tetapi kamera lain tetap bisa memotret layar.</p>
+  <p>Dokumen Terlindungi yang dibuat versi lama tanpa kode akses memakai kunci yang tertanam di aplikasi. Itu penyamaran, bukan enkripsi yang kuat; buat ulang dokumen penting dengan versi ini.</p>
+  <p>Fitur <em>Anti-kopi &amp; anti-cetak</em> hanya menyimpan izin di dalam PDF. Pembaca yang patuh (Adobe Reader, Edge, Chrome, Depup Office) menghormatinya, tetapi program lain bisa mengabaikannya. Untuk dokumen rahasia, pakai Password PDF atau Dokumen Terlindungi.</p>
 
   <h2>5. Pihak ketiga</h2>
   <p>Saweria (hanya bila berdonasi) dan server pemilik link yang Anda unduh. Kami tidak menjual atau membagikan data Anda.</p>

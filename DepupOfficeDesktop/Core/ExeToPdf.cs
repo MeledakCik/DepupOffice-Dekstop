@@ -45,7 +45,8 @@ namespace DepupOfficeDesktop.Core
             int at = IndexOf(ov, MAGIC, 0);
             if (at >= 0 && Trim(ov[at..]) is { } p) return new Result(p, "PDF tanpa penyamaran", null);
             var vs = Xor(ov, VAYSOFT, 0);
-            if (StartsWith(vs, MAGIC) && Trim(vs) is { } p2) return new Result(p2, "Kunci VaySoft", Hex(VAYSOFT));
+            int vat = IndexOf(vs, MAGIC, 0);
+            if (vat >= 0 && Trim(vs[vat..]) is { } p2) return new Result(p2, "Kunci VaySoft", Hex(VAYSOFT));
             var r = Recover(ov);
             if (r != null) return r;
             throw new InvalidOperationException("PDF tidak ditemukan di berkas ini. Mungkin bukan hasil \"PDF to EXE\", atau isinya dikunci kata sandi.");
@@ -53,7 +54,8 @@ namespace DepupOfficeDesktop.Core
 
         // ---------- pemulihan kunci dari tabel xref ----------
         private static readonly int[] KNOWN = { 10, 16, 18, 19 };
-        private static readonly int[][] PLAINS = { new[] { 0x20, 0x20, 0x0D, 0x0A }, new[] { 0x20, 0x20, 0x20, 0x0A } };
+        // akhir baris entri xref yang sah: "\r\n", " \n", atau " \r"
+        private static readonly int[][] PLAINS = { new[] { 0x20, 0x20, 0x0D, 0x0A }, new[] { 0x20, 0x20, 0x20, 0x0A }, new[] { 0x20, 0x20, 0x20, 0x0D } };
 
         private static Result? Recover(byte[] d)
         {
@@ -77,6 +79,12 @@ namespace DepupOfficeDesktop.Core
             return null;
         }
 
+        /// <summary>
+        /// Baris tabel xref selalu 20 byte: "nnnnnnnnnn ggggg n" + akhir baris. Dari posisi yang pasti (spasi, akhir baris)
+        /// didapat sebagian kunci; byte kunci lainnya dipilih hanya bila SEMUA posisi berfase sama di semua baris menjadi
+        /// karakter yang sah (angka, 'n'/'f'). Kalau masih ada beberapa kemungkinan, offset objek di tabel harus menunjuk ke
+        /// "N G obj". Tidak ada anggapan tentang versi PDF (dulu "%PDF-1." merusak PDF 2.0 di setiap byte ke-12).
+        /// </summary>
         private static Result? TryTable(byte[] d, int o, int[] plain)
         {
             var key = new int?[K];
@@ -91,84 +99,123 @@ namespace DepupOfficeDesktop.Core
                     if (key[ki] is { } prev && prev != kb) { good = false; break; }
                     key[ki] = kb;
                 }
-                if (!good) { if (rows < 3) return null; break; }
+                if (!good) break;
                 rows++;
             }
-            for (int r = 0; r < Math.Min(rows, 6); r++)
-            {
-                int b = o + r * 20;
-                for (int pos = 0; pos < 18; pos++)
-                {
-                    if (key[Mod(b + pos, K)] is not { } k) continue;
-                    int c = d[b + pos] ^ k;
-                    bool fine = pos switch { 10 or 16 => c == 0x20, 17 => c == 'n' || c == 'f', _ => c >= 0x30 && c <= 0x39 };
-                    if (!fine) return null;
-                }
-            }
-            FillFrom(d, o, key, Encoding.ASCII.GetBytes("xref"));
-            var pdfAt = FindPdfStart(d, key);
-            if (pdfAt == null) return null;
-            var head = Encoding.ASCII.GetBytes("%PDF-1.");
-            for (int j = 0; j < head.Length; j++) { int ki = Mod(pdfAt.Value + j, K); key[ki] ??= d[pdfAt.Value + j] ^ head[j]; }
-            var missing = Enumerable.Range(0, K).Where(i => key[i] == null).ToList();
-            if (missing.Count > 2) return null;
-            int total = 1 << (8 * missing.Count);
-            for (int combo = 0; combo < total; combo++)
-            {
-                var kb = new byte[K];
-                for (int i = 0; i < K; i++) kb[i] = (byte)(key[i] ?? 0);
-                for (int idx = 0; idx < missing.Count; idx++) kb[missing[idx]] = (byte)((combo >> (8 * idx)) & 0xFF);
-                int headLen = Math.Min(2048, d.Length - pdfAt.Value);
-                var hd = new byte[headLen];
-                for (int i = 0; i < headLen; i++) hd[i] = (byte)(d[pdfAt.Value + i] ^ kb[Mod(pdfAt.Value + i, K)]);
-                if (!StartsWith(hd, MAGIC) || IndexOf(hd, Encoding.ASCII.GetBytes("obj"), 0) < 0) continue;
-                var outB = new byte[d.Length - pdfAt.Value];
-                for (int i = 0; i < outB.Length; i++) outB[i] = (byte)(d[pdfAt.Value + i] ^ kb[Mod(pdfAt.Value + i, K)]);
-                if (Trim(outB) is not { } pdf) continue;
-                var aligned = new byte[K];
-                for (int i = 0; i < K; i++) aligned[i] = kb[Mod(pdfAt.Value + i, K)];
-                return new Result(pdf, "Kunci dipulihkan dari tabel xref", Hex(aligned));
-            }
-            return null;
-        }
+            if (rows < 3) return null;
 
-        private static void FillFrom(byte[] d, int o, int?[] key, byte[] word)
-        {
-            for (int back = 5; back <= 40; back++)
+            var options = new List<byte>[K];
+            for (int ph = 0; ph < K; ph++)
             {
-                int s = o - back;
-                if (s < 0) break;
-                bool consistent = true;
-                var add = new Dictionary<int, int>();
-                for (int j = 0; j < word.Length; j++)
-                {
-                    int ki = Mod(s + j, K), kb = d[s + j] ^ word[j];
-                    int? have = key[ki] ?? (add.TryGetValue(ki, out var a) ? a : null);
-                    if (have != null && have != kb) { consistent = false; break; }
-                    add[ki] = kb;
-                }
-                if (consistent && add.Keys.Any(k => key[k] == null) && add.Keys.Count(k => key[k] != null) >= 2)
-                {
-                    foreach (var (k, v) in add) key[k] = v;
-                    return;
-                }
+                var list = new List<byte>();
+                if (key[ph] is { } known) { if (PhaseFits(d, o, rows, ph, known, plain)) list.Add((byte)known); }
+                else for (int k = 0; k < 256; k++) if (PhaseFits(d, o, rows, ph, k, plain)) list.Add((byte)k);
+                if (list.Count == 0) return null;      // bukan tabel xref (atau akhir baris jenis lain)
+                options[ph] = list;
             }
-        }
+            long combos = options.Aggregate(1L, (a, l) => a * l.Count);
+            if (combos > 256) return null;
 
-        private static int? FindPdfStart(byte[] d, int?[] key)
-        {
-            for (int i = 0; i < d.Length - 8; i++)
+            // awal PDF: posisi sebelum tabel yang "%PDF-"-nya cocok untuk salah satu kemungkinan kunci.
+            // hit[fase][j][byte] = ada kemungkinan kunci yang mengubah byte itu menjadi MAGIC[j] (tanpa alokasi per byte).
+            var hit = new bool[K][][];
+            for (int ph = 0; ph < K; ph++)
             {
-                bool ok = true; int known = 0;
+                hit[ph] = new bool[MAGIC.Length][];
                 for (int j = 0; j < MAGIC.Length; j++)
                 {
-                    if (key[Mod(i + j, K)] is not { } k) continue;
-                    if ((d[i + j] ^ k) != MAGIC[j]) { ok = false; break; }
-                    known++;
+                    hit[ph][j] = new bool[256];
+                    foreach (byte k in options[ph]) hit[ph][j][MAGIC[j] ^ k] = true;
                 }
-                if (ok && known >= 3) return i;
+            }
+            for (int pdfAt = 0; pdfAt + MAGIC.Length <= o; pdfAt++)
+            {
+                bool maybe = true;
+                for (int j = 0; j < MAGIC.Length && maybe; j++) maybe = hit[(pdfAt + j) % K][j][d[pdfAt + j]];
+                if (!maybe) continue;
+                foreach (var kb in Keys(options))
+                {
+                    if (!Decodes(d, pdfAt, kb, MAGIC)) continue;
+                    if (combos > 1 && !OffsetsPointAtObjects(d, o, rows, kb, pdfAt)) continue;
+                    var outB = new byte[d.Length - pdfAt];
+                    for (int i = 0; i < outB.Length; i++) outB[i] = (byte)(d[pdfAt + i] ^ kb[Mod(pdfAt + i, K)]);
+                    if (Trim(outB) is not { } pdf) continue;
+                    var aligned = new byte[K];
+                    for (int i = 0; i < K; i++) aligned[i] = kb[Mod(pdfAt + i, K)];
+                    return new Result(pdf, "Kunci dipulihkan dari tabel xref", Hex(aligned));
+                }
             }
             return null;
+        }
+
+        private static bool RowCharOk(int pos, int c, int[] plain) => pos switch
+        {
+            10 or 16 => c == 0x20,
+            17 => c == 'n' || c == 'f',
+            18 => c == plain[2],
+            19 => c == plain[3],
+            _ => c >= '0' && c <= '9',
+        };
+
+        /// <summary>Byte kunci <paramref name="k"/> untuk fase <paramref name="ph"/> membuat semua baris tetap sah?</summary>
+        private static bool PhaseFits(byte[] d, int o, int rows, int ph, int k, int[] plain)
+        {
+            for (int r = 0; r < rows; r++)
+            {
+                int b = o + r * 20;
+                for (int pos = Mod(ph - b, K); pos < 20; pos += K)
+                    if (!RowCharOk(pos, d[b + pos] ^ k, plain)) return false;
+            }
+            return true;
+        }
+
+        private static IEnumerable<byte[]> Keys(List<byte>[] options)
+        {
+            var idx = new int[K];
+            while (true)
+            {
+                var kb = new byte[K];
+                for (int i = 0; i < K; i++) kb[i] = options[i][idx[i]];
+                yield return kb;
+                int p = 0;
+                while (p < K && ++idx[p] == options[p].Count) { idx[p] = 0; p++; }
+                if (p == K) yield break;
+            }
+        }
+
+        private static bool Decodes(byte[] d, int at, byte[] kb, byte[] word)
+        {
+            if (at < 0 || at + word.Length > d.Length) return false;
+            for (int j = 0; j < word.Length; j++) if ((d[at + j] ^ kb[Mod(at + j, K)]) != word[j]) return false;
+            return true;
+        }
+
+        /// <summary>Entri 'n' di tabel menunjuk ke "N G obj" (offset dihitung dari awal PDF).</summary>
+        private static bool OffsetsPointAtObjects(byte[] d, int o, int rows, byte[] kb, int pdfAt)
+        {
+            int Dec(long i) => d[i] ^ kb[Mod((int)(i % K), K)];
+            static bool Ws(int c) => c is 0x20 or 0x0A or 0x0D or 0x09 or 0x0C or 0x00;
+            int seen = 0;
+            for (int r = 0; r < rows && seen < 8; r++)
+            {
+                int b = o + r * 20;
+                if (Dec(b + 17) != 'n') continue;
+                long off = 0;
+                for (int i = 0; i < 10; i++) off = off * 10 + (Dec(b + i) - '0');
+                long p = pdfAt + off;
+                if (p < 0 || p + 8 > d.Length) return false;
+                int n = 0;
+                while (p < d.Length && n < 10 && Dec(p) is >= '0' and <= '9') { p++; n++; }
+                if (n == 0 || p >= d.Length || !Ws(Dec(p))) return false;
+                while (p < d.Length && Ws(Dec(p))) p++;
+                n = 0;
+                while (p < d.Length && n < 6 && Dec(p) is >= '0' and <= '9') { p++; n++; }
+                if (n == 0 || p >= d.Length || !Ws(Dec(p))) return false;
+                while (p < d.Length && Ws(Dec(p))) p++;
+                if (p + 3 > d.Length || Dec(p) != 'o' || Dec(p + 1) != 'b' || Dec(p + 2) != 'j') return false;
+                seen++;
+            }
+            return seen > 0;
         }
 
         // ---------- utilitas ----------
@@ -183,7 +230,6 @@ namespace DepupOfficeDesktop.Core
         }
 
         private static byte[] Xor(byte[] d, byte[] k, int phase) { var r = new byte[d.Length]; for (int i = 0; i < d.Length; i++) r[i] = (byte)(d[i] ^ k[Mod(i + phase, K)]); return r; }
-        private static bool StartsWith(byte[] a, byte[] p) { if (a.Length < p.Length) return false; for (int i = 0; i < p.Length; i++) if (a[i] != p[i]) return false; return true; }
         private static int IndexOf(byte[] a, byte[] p, int from) => a.AsSpan(Math.Min(from, a.Length)).IndexOf(p) is var i and >= 0 ? i + from : -1;
         private static int LastIndexOf(byte[] a, byte[] p) => a.AsSpan().LastIndexOf(p);
         private static int U16(byte[] d, int o) => o + 2 > d.Length ? 0 : d[o] | (d[o + 1] << 8);

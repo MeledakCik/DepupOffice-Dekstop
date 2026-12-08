@@ -79,7 +79,7 @@ public sealed class ScanEditForm : Form
         {
             string names = string.Join(", ", result.rejected.Take(5));
             if (result.rejected.Count > 5) names += "…";
-            MessageBox.Show(owner, $"Foto yang tidak dapat dibaca ({result.rejected.Count})\n{names}", "Impor foto",
+            Msg.Show(owner, $"Foto yang tidak dapat dibaca ({result.rejected.Count})\n{names}", "Impor foto",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         return result.pages;

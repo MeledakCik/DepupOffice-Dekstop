@@ -55,7 +55,7 @@ public sealed class ScreenshotTests
             try
             {
                 Application.EnableVisualStyles();
-                AppStorage.Initialize();
+                using var storage = new TestStorage();   // folder uji terpisah: data & salinan pemulihan pengguna tidak tersentuh
                 Theme.Init();
                 foreach (var (mode, tag) in new[] { (Theme.MODE_LIGHT, "terang"), (Theme.MODE_DARK, "gelap") })
                 {

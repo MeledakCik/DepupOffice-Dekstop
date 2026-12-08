@@ -34,7 +34,7 @@ public sealed class SlideEditorUiTests
             try
             {
                 Application.EnableVisualStyles();
-                AppStorage.Initialize();
+                using var storage = new TestStorage();   // folder uji terpisah: data & salinan pemulihan pengguna tidak tersentuh
                 Theme.Init();
                 body();
             }

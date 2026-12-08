@@ -34,6 +34,11 @@ namespace DepupOfficeDesktop.Core
         public string SheetCsvSeparator { get; set; } = ",";
         public bool SheetAutoSum { get; set; } = true;
 
+        /// <summary>Editor menulis salinan pemulihan terenkripsi selama ada perubahan yang belum disimpan (Core.Recovery).</summary>
+        public bool AutoRecover { get; set; } = true;
+        /// <summary>Pengguna sudah menyatakan berhak memakai EXE ke PDF (cukup sekali, tidak ditanya tiap sesi).</summary>
+        public bool ExeRightsConfirmed { get; set; }
+
         // PdfSettings (Util.kt)
         public float PdfDefaultZoom { get; set; } = 1.0f;
         public float UiZoom { get; set; } = 0.9f;    // zoom antarmuka (Ctrl + / Ctrl − / Ctrl 0)
@@ -43,13 +48,18 @@ namespace DepupOfficeDesktop.Core
         public bool PdfSmoothScroll { get; set; } = true;
 
         // VaultSettings (VaultActivity.kt)
+        /// <summary>PIN Brankas versi lama (hash SHA-256). Dihapus setelah Brankas ditingkatkan ke vault.key v2 (kunci terikat PIN).</summary>
         public string? VaultSalt { get; set; }
         public string? VaultPinHash { get; set; }
         /// <summary>
-        /// Kunci Brankas versi lama (dibungkus kunci turunan nama pengguna@komputer). Kini kunci disimpan di vault.key
-        /// (DPAPI); nilai ini dipindahkan otomatis oleh <see cref="VaultManager.MigrateLegacyKey"/> lalu dikosongkan.
+        /// Kunci Brankas versi lama (dibungkus kunci turunan nama pengguna@komputer). Saat PIN dimasukkan, kunci ini ikut
+        /// dibungkus PIN di vault.key lalu dihapus dari sini (<see cref="VaultManager.Unlock"/>).
         /// </summary>
         public string? VaultMasterKeyProtectedBase64 { get; set; }
+        /// <summary>PIN Brankas salah berturut-turut (direset saat PIN benar).</summary>
+        public int VaultFailedAttempts { get; set; }
+        /// <summary>Brankas baru boleh dicoba lagi setelah waktu ini (Unix ms, UTC); 0 = tidak ada jeda.</summary>
+        public long VaultLockedUntilUtcMs { get; set; }
     }
 
     /// <summary>
@@ -354,11 +364,15 @@ namespace DepupOfficeDesktop.Core
         public static string FmtSize(long bytes)
         {
             if (bytes < 1024) return $"{bytes} B";
-            if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F0} KB";
-            return $"{bytes / 1048576.0:F1} MB";
+            if (bytes < 1024 * 1024) return string.Format(IdCulture, "{0:F0} KB", bytes / 1024.0);
+            if (bytes < 1024L * 1024 * 1024) return string.Format(IdCulture, "{0:F1} MB", bytes / 1048576.0);
+            return FmtGb(bytes);
         }
 
-        public static string FmtGb(long bytes) => $"{bytes / 1073741824.0:F1} GB";
+        /// <summary>Angka ukuran memakai koma desimal Indonesia ("96,7 GB"), apa pun bahasa Windows-nya.</summary>
+        private static readonly CultureInfo IdCulture = CultureInfo.GetCultureInfo("id-ID");
+
+        public static string FmtGb(long bytes) => string.Format(IdCulture, "{0:F1} GB", bytes / 1073741824.0);
 
         public static string RelTime(long timestampMs)
         {
@@ -446,13 +460,21 @@ namespace DepupOfficeDesktop.Core
         /// <summary>Simpan salinan berkas ke Documents\DepupOffice\Salinan.</summary>
         public static string SaveCopy(string srcPath)
         {
-            string dst = Path.Combine(DownloadsDir, Path.GetFileName(srcPath));
+            string dst = UniqueCopyPath(Path.GetFileName(srcPath));
+            File.Copy(srcPath, dst, overwrite: false);
+            return dst;
+        }
+
+        /// <summary>Jalur bebas di Documents\DepupOffice\Salinan untuk nama berkas ini (diberi cap waktu bila sudah ada).</summary>
+        public static string UniqueCopyPath(string fileName)
+        {
+            Directory.CreateDirectory(DownloadsDir);
+            string dst = Path.Combine(DownloadsDir, fileName);
             if (File.Exists(dst))
             {
                 string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
-                dst = Path.Combine(DownloadsDir, $"{Path.GetFileNameWithoutExtension(srcPath)}_{stamp}{Path.GetExtension(srcPath)}");
+                dst = Path.Combine(DownloadsDir, $"{Path.GetFileNameWithoutExtension(fileName)}_{stamp}{Path.GetExtension(fileName)}");
             }
-            File.Copy(srcPath, dst, overwrite: false);
             return dst;
         }
     }

@@ -885,11 +885,13 @@ namespace DepupOfficeDesktop.Controls
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 int sz = Theme.S(28);
                 var r = new Rectangle((Width - sz) / 2, (Height - sz) / 2, sz, sz);
+                // ikon jenis dokumen Depup (bukan huruf W/X/P milik Microsoft) di wadah warna aplikasi
                 Color acc = OfficeColors.Accent(_app);
                 using (var path = Theme.RoundedRect(r, Theme.S(8)))
                 using (var b = new SolidBrush(acc)) g.FillPath(b, path);
-                TextRenderer.DrawText(g, OfficeColors.Letter(_app), Theme.FontLabel(11f, FontStyle.Bold), r, Theme.ReadableOn(acc),
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                string icon = _app switch { OfficeApp.Excel => "sheet", OfficeApp.PowerPoint => "slides", _ => "doc" };
+                int ic = Theme.S(18);
+                DepupIcons.Draw(g, icon, new RectangleF(r.X + (sz - ic) / 2f, r.Y + (sz - ic) / 2f, ic, ic), Theme.ReadableOn(acc));
             }
         }
     }

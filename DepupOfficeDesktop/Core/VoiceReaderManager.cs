@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using DepupOfficeDesktop.Controls;
 
 namespace DepupOfficeDesktop.Core
 {
@@ -171,6 +172,10 @@ namespace DepupOfficeDesktop.Core
 
         public void Dispose() => Stop();
 
+        /// <summary>
+        /// Dialog Bacakan: pratinjau paragraf yang sedang dibaca, kecepatan, bahasa suara, Putar/Jeda/Lanjutkan, Berhenti.
+        /// Memakai dialog standar aplikasi (ukuran mengikuti skala layar, warna mengikuti tema).
+        /// </summary>
         public static void ShowVoiceReaderDialog(Form owner, string title, string contentText)
         {
             if (string.IsNullOrWhiteSpace(contentText))
@@ -180,242 +185,86 @@ namespace DepupOfficeDesktop.Core
             }
 
             var reader = new VoiceReaderManager();
-            string selectedLang = "id-ID";
-            float currentRate = 1.0f;
-            bool isReading = false;
-            bool isPaused = false;
+            var id = System.Globalization.CultureInfo.GetCultureInfo("id-ID");
+            string lang = "id-ID";
+            bool reading = false, paused = false, stopped = false;
 
-            using var dlg = new Form
+            using var dlg = new Forms.Dlg("Bacakan", title, 540);
+            var status = dlg.Label("Siap membacakan dari awal dokumen.", false, Theme.MUTED, 0);
+            var box = new CardPanel { CornerRadius = 12, Height = Theme.S(132), BackColor = Theme.SURFACE, Padding = new Padding(Theme.S(14), Theme.S(10), Theme.S(6), Theme.S(10)) };
+            var preview = new RichTextBox
             {
-                Text = $"Voice Reader — {title}",
-                Size = new Size(520, 390),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false,
-                BackColor = Theme.SURFACE
+                ReadOnly = true, BorderStyle = BorderStyle.None, ScrollBars = RichTextBoxScrollBars.Vertical, DetectUrls = false, TabStop = false,
+                BackColor = Theme.SURFACE, ForeColor = Theme.TEXT, Font = Theme.FontBody(10.5f), Dock = DockStyle.Fill,
+                Text = contentText.Length > 400 ? contentText[..400].TrimEnd() + "…" : contentText,
             };
+            preview.AccessibleName = "Teks yang dibacakan";
+            Theme.DarkScrollbars(preview);
+            box.Controls.Add(preview);
+            dlg.Add(box);
 
-            var root = new Panel { Dock = DockStyle.Fill, Padding = new Padding(22) };
-            dlg.Controls.Add(root);
-
-            var lblHeader = new Label
+            Segmented Choice(string[] items, int selected)
             {
-                Text = $"🔊 Voice Reader — {title}",
-                Font = Theme.FontHead(13f),
-                ForeColor = Theme.TEXT,
-                AutoSize = true,
-                Location = new Point(22, 18)
-            };
-            root.Controls.Add(lblHeader);
-
-            var lblProgress = new Label
-            {
-                Text = "Siap membaca...",
-                Font = Theme.FontBody(9.5f),
-                ForeColor = Theme.MUTED,
-                AutoSize = true,
-                Location = new Point(22, 48)
-            };
-            root.Controls.Add(lblProgress);
-
-            var txtPreview = new TextBox
-            {
-                Multiline = true,
-                ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical,
-                BackColor = Theme.FIELD,
-                ForeColor = Theme.TEXT,
-                Font = Theme.FontBody(10f),
-                BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(22, 74),
-                Size = new Size(460, 100),
-                Text = contentText.Length > 220 ? contentText.Substring(0, 220) + "..." : contentText
-            };
-            root.Controls.Add(txtPreview);
-
-            // Speed Selector Bar
-            var lblSpeed = new Label
-            {
-                Text = "Kecepatan:",
-                Font = Theme.FontLabel(9.5f),
-                ForeColor = Theme.MUTED,
-                AutoSize = true,
-                Location = new Point(22, 192)
-            };
-            root.Controls.Add(lblSpeed);
-
-            float[] rates = { 0.75f, 1.0f, 1.25f, 1.5f, 2.0f };
-            var rateButtons = new List<Button>();
-            int rx = 110;
-            foreach (float r in rates)
-            {
-                float rateVal = r;
-                var b = new Button
+                var seg = new Segmented
                 {
-                    Text = $"{rateVal:0.##}x",
-                    FlatStyle = FlatStyle.Flat,
-                    Font = Theme.FontLabel(9f),
-                    Size = new Size(64, 30),
-                    Location = new Point(rx, 186),
-                    Cursor = Cursors.Hand
+                    Items = items, SelectedIndex = selected, Height = Theme.S(38), Font = Theme.FontLabel(9.5f, FontStyle.Bold),
+                    TrackColor = Theme.SURFACE2, ThumbColor = Theme.ACCENT, ThumbTextColor = Theme.ReadableOn(Theme.ACCENT)
                 };
-                b.FlatAppearance.BorderSize = 0;
-                b.Click += (s, e) =>
-                {
-                    currentRate = rateVal;
-                    reader.SetSpeechRate(currentRate);
-                    UpdateRateButtons();
-                };
-                rateButtons.Add(b);
-                root.Controls.Add(b);
-                rx += 70;
+                return seg;
             }
 
-            void UpdateRateButtons()
-            {
-                for (int i = 0; i < rates.Length; i++)
-                {
-                    bool active = Math.Abs(rates[i] - currentRate) < 0.01f;
-                    rateButtons[i].BackColor = active ? Theme.ACCENT : Theme.SURFACE2;
-                    rateButtons[i].ForeColor = active ? Color.White : Theme.TEXT;
-                }
-            }
-            UpdateRateButtons();
+            dlg.Label("Kecepatan", true, Theme.TEXT, 12);
+            float[] rates = { 0.75f, 1f, 1.25f, 1.5f, 2f };
+            var speed = dlg.Add(Choice(rates.Select(r => r.ToString("0.##", id) + "×").ToArray(), 1));
+            speed.AccessibleName = "Kecepatan membaca";
+            speed.SelectedChanged += i => reader.SetSpeechRate(rates[i]);
 
-            // Language Selector Bar
-            var lblLang = new Label
-            {
-                Text = "Bahasa:",
-                Font = Theme.FontLabel(9.5f),
-                ForeColor = Theme.MUTED,
-                AutoSize = true,
-                Location = new Point(22, 234)
-            };
-            root.Controls.Add(lblLang);
+            dlg.Label("Bahasa suara", true, Theme.TEXT, 8);
+            var language = dlg.Add(Choice(new[] { "Indonesia", "Inggris" }, 0));
+            language.AccessibleName = "Bahasa suara";
+            language.SelectedChanged += i => { lang = i == 0 ? "id-ID" : "en-US"; reader.SetLanguage(lang); };
 
-            var btnId = new Button
+            Button play = null!;
+            void Sync() { if (!play.IsDisposed) play.Text = paused ? "Lanjutkan" : reading ? "Jeda" : "Putar"; }
+            play = dlg.Action("Putar", true, () =>
             {
-                Text = "🇮🇩 Indonesia",
-                FlatStyle = FlatStyle.Flat,
-                Font = Theme.FontLabel(9.5f),
-                Size = new Size(130, 32),
-                Location = new Point(110, 228),
-                Cursor = Cursors.Hand
-            };
-            btnId.FlatAppearance.BorderSize = 0;
-
-            var btnEn = new Button
+                if (!reading && !paused) { reading = true; stopped = false; status.Text = "Memulai…"; reader.StartReading(contentText, lang); }
+                else if (!paused) { paused = true; reader.Pause(); status.Text = "Dijeda."; }
+                else { paused = false; reader.Resume(); }
+                Sync();
+            });
+            dlg.Action("Berhenti", false, () =>
             {
-                Text = "🇬🇧 English",
-                FlatStyle = FlatStyle.Flat,
-                Font = Theme.FontLabel(9.5f),
-                Size = new Size(130, 32),
-                Location = new Point(248, 228),
-                Cursor = Cursors.Hand
-            };
-            btnEn.FlatAppearance.BorderSize = 0;
-
-            void UpdateLangButtons(bool isId)
-            {
-                Color green = ColorTranslator.FromHtml("#16A34A");
-                btnId.BackColor = isId ? green : Theme.SURFACE2;
-                btnId.ForeColor = isId ? Color.White : Theme.TEXT;
-                btnEn.BackColor = !isId ? green : Theme.SURFACE2;
-                btnEn.ForeColor = !isId ? Color.White : Theme.TEXT;
-            }
-            btnId.Click += (s, e) => { selectedLang = "id-ID"; reader.SetLanguage(selectedLang); UpdateLangButtons(true); };
-            btnEn.Click += (s, e) => { selectedLang = "en-US"; reader.SetLanguage(selectedLang); UpdateLangButtons(false); };
-            UpdateLangButtons(true);
-            root.Controls.Add(btnId);
-            root.Controls.Add(btnEn);
-
-            // Play / Pause / Stop Buttons
-            var btnPlay = new Button
-            {
-                Text = "▶️ Putar Suara",
-                FlatStyle = FlatStyle.Flat,
-                Font = Theme.FontLabel(10.5f),
-                BackColor = Theme.ACCENT,
-                ForeColor = Color.White,
-                Size = new Size(170, 42),
-                Location = new Point(95, 282),
-                Cursor = Cursors.Hand
-            };
-            btnPlay.FlatAppearance.BorderSize = 0;
-
-            var btnStop = new Button
-            {
-                Text = "⏹️ Stop",
-                FlatStyle = FlatStyle.Flat,
-                Font = Theme.FontLabel(10.5f),
-                BackColor = Theme.LINE,
-                ForeColor = Theme.TEXT,
-                Size = new Size(120, 42),
-                Location = new Point(278, 282),
-                Cursor = Cursors.Hand
-            };
-            btnStop.FlatAppearance.BorderSize = 0;
-
-            btnPlay.Click += (s, e) =>
-            {
-                if (!isReading && !isPaused)
-                {
-                    isReading = true;
-                    isPaused = false;
-                    btnPlay.Text = "⏸️ Pause";
-                    reader.StartReading(contentText, selectedLang);
-                }
-                else if (!isPaused)
-                {
-                    isPaused = true;
-                    btnPlay.Text = "▶️ Lanjutkan";
-                    reader.Pause();
-                }
-                else
-                {
-                    isPaused = false;
-                    btnPlay.Text = "⏸️ Pause";
-                    reader.Resume();
-                }
-            };
-
-            btnStop.Click += (s, e) =>
-            {
-                isReading = false;
-                isPaused = false;
-                btnPlay.Text = "▶️ Putar Suara";
-                lblProgress.Text = "Dihentikan";
+                stopped = true;
+                reading = paused = false;
                 reader.Stop();
-            };
+                status.Text = "Dihentikan. Putar untuk mulai lagi dari awal.";
+                Sync();
+            }, Theme.TEXT);
+            dlg.Action("Tutup", false, dlg.Close, Theme.TEXT);
 
-            reader.OnProgressUpdate += (idx, total, textP) =>
+            reader.OnProgressUpdate += (idx, total, text) =>
             {
                 if (dlg.IsDisposed || !dlg.IsHandleCreated) return;
                 dlg.BeginInvoke(new Action(() =>
                 {
-                    lblProgress.Text = $"Membaca paragraf {idx} dari {total}...";
-                    txtPreview.Text = textP;
+                    status.Text = $"Membaca paragraf {idx} dari {total}…";
+                    preview.Text = text;
                 }));
             };
-
-            reader.OnStateChange += (playing, paused) =>
+            reader.OnStateChange += (playing, isPaused) =>
             {
                 if (dlg.IsDisposed || !dlg.IsHandleCreated) return;
                 dlg.BeginInvoke(new Action(() =>
                 {
-                    isReading = playing || paused;
-                    isPaused = paused;
-                    btnPlay.Text = paused ? "▶️ Lanjutkan" : (playing ? "⏸️ Pause" : "▶️ Putar Suara");
-                    if (!playing && !paused && lblProgress.Text != "Dihentikan")
-                        lblProgress.Text = "Selesai membaca seluruh dokumen.";
+                    reading = playing || isPaused;
+                    paused = isPaused;
+                    Sync();
+                    if (!playing && !isPaused && !stopped) status.Text = "Selesai membacakan seluruh dokumen.";
                 }));
             };
 
             dlg.FormClosing += (s, e) => reader.Dispose();
-            root.Controls.Add(btnPlay);
-            root.Controls.Add(btnStop);
-            Theme.ScaleRawDialog(dlg);
             dlg.ShowDialog(owner);
         }
     }

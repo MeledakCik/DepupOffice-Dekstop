@@ -10,12 +10,27 @@ using System.Text.RegularExpressions;
 namespace DepupOfficeDesktop.Core
 {
     /// <summary>
-    /// Porting dari XlsxWriter.kt:
-    /// Penulis .xlsx mini tanpa library pihak ketiga: satu sheet, teks + angka, header tebal.
+    /// Porting dari XlsxWriter.kt: penulis .xlsx mini tanpa library pihak ketiga. Satu atau banyak lembar, teks + angka +
+    /// rumus (dengan hasil tersimpan), gaya sel, lebar kolom, sel gabungan, lembar tersembunyi.
     /// </summary>
     public static class XlsxWriter
     {
         private const string XML = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+
+        /// <summary>Satu lembar untuk <see cref="WriteBook"/>.</summary>
+        public sealed record SheetOut(string Name, IReadOnlyList<IReadOnlyList<string>> Rows)
+        {
+            /// <summary>Baris tebal bila <see cref="StyleOf"/> tidak diberikan (null = baris pertama).</summary>
+            public ISet<int>? BoldRows { get; init; }
+            public int ColumnCount { get; init; }
+            /// <summary>Rumus per sel: teks tanpa "=" (apa adanya) dan hasil terakhir (double, string, bool, atau null).</summary>
+            public IReadOnlyDictionary<(int Row, int Column), (string Expression, object? Value)>? Formulas { get; init; }
+            /// <summary>Lebar kolom dalam karakter Excel; 0 = disembunyikan. null = dikira dari isi.</summary>
+            public IReadOnlyDictionary<int, float>? ColWidths { get; init; }
+            public IReadOnlyList<CellRange>? Merges { get; init; }
+            public Func<int, int, SheetStyle?>? StyleOf { get; init; }
+            public bool Hidden { get; init; }
+        }
 
         public static void Write(
             string outPath,
@@ -27,14 +42,38 @@ namespace DepupOfficeDesktop.Core
             IReadOnlyDictionary<int, float>? colWidths = null,
             IReadOnlyList<CellRange>? merges = null,
             Func<int, int, SheetStyle?>? styleOf = null)
-        {
-            boldRows ??= new HashSet<int> { 0 };
-            string safeName = string.IsNullOrWhiteSpace(sheetName) ? "Sheet1" : sheetName.Trim();
-            if (safeName.Length > 31) safeName = safeName.Substring(0, 31);
-            safeName = Regex.Replace(safeName, @"[\/*?\[\]:]", "_");
+            => WriteBook(outPath, new[]
+            {
+                new SheetOut(sheetName, rows)
+                {
+                    BoldRows = boldRows, ColumnCount = columnCount, Formulas = formulas, ColWidths = colWidths, Merges = merges, StyleOf = styleOf
+                }
+            });
 
-            int maxCols = rows.Count > 0 ? rows.Max(r => r.Count) : 0;
-            int cols = Math.Max(1, columnCount > 0 ? columnCount : maxCols);
+        /// <summary>
+        /// Tulis buku kerja dengan lembar sesuai urutan <paramref name="sheets"/>. Nama lembar dirapikan seperti aturan Excel
+        /// (maks. 31 karakter, tanpa []:*?/\, unik). <paramref name="activeSheet"/> = tab yang terbuka saat berkas dibuka.
+        /// Excel menghitung ulang semua rumus saat membuka berkas (hasil tersimpan bisa usang setelah isi disunting).
+        /// </summary>
+        public static void WriteBook(string outPath, IReadOnlyList<SheetOut> sheets, int activeSheet = 0)
+        {
+            if (sheets.Count == 0) throw new ArgumentException("Buku kerja harus berisi minimal satu lembar.", nameof(sheets));
+            var names = SheetNames(sheets.Select(x => x.Name).ToList());
+            // Excel menolak buku kerja tanpa lembar yang tampak, dan tab aktif harus tampak
+            var hidden = sheets.Select(x => x.Hidden).ToArray();
+            if (hidden.All(h => h)) hidden[0] = false;
+            if (activeSheet < 0 || activeSheet >= sheets.Count || hidden[activeSheet]) activeSheet = Array.IndexOf(hidden, false);
+
+            // lembar disusun dulu: gaya (font/isi/xf) dikumpulkan sesuai kebutuhan, lalu styles.xml
+            var styles = new StyleBook();
+            var sheetXml = new string[sheets.Count];
+            for (int i = 0; i < sheets.Count; i++)
+            {
+                var sh = sheets[i];
+                int maxCols = sh.Rows.Count > 0 ? sh.Rows.Max(r => r.Count) : 0;
+                int cols = Math.Max(1, sh.ColumnCount > 0 ? sh.ColumnCount : maxCols);
+                sheetXml[i] = Worksheet(sh.Rows, sh.BoldRows ?? new HashSet<int> { 0 }, cols, sh.Formulas, sh.ColWidths, sh.Merges, sh.StyleOf, styles, i == activeSheet);
+            }
 
             using var fs = new FileStream(outPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
             using var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: false);
@@ -47,23 +86,56 @@ namespace DepupOfficeDesktop.Core
                 s.Write(bytes, 0, bytes.Length);
             }
 
-            Put("[Content_Types].xml", ContentTypes());
+            Put("[Content_Types].xml", ContentTypes(sheets.Count));
             Put("_rels/.rels", RootRels());
-            Put("xl/workbook.xml", Workbook(safeName));
-            Put("xl/_rels/workbook.xml.rels", WorkbookRels());
-            // lembar ditulis dulu: gaya (font/isi/xf) dikumpulkan sesuai kebutuhan, lalu styles.xml
-            var styles = new StyleBook();
-            string sheetXml = Worksheet(rows, boldRows, cols, formulas, colWidths, merges, styleOf, styles);
+            Put("xl/workbook.xml", Workbook(names, hidden, activeSheet));
+            Put("xl/_rels/workbook.xml.rels", WorkbookRels(sheets.Count));
             Put("xl/styles.xml", styles.Xml());
-            Put("xl/worksheets/sheet1.xml", sheetXml);
+            for (int i = 0; i < sheets.Count; i++)
+            {
+                Put($"xl/worksheets/sheet{i + 1}.xml", sheetXml[i]);
+                sheetXml[i] = "";
+            }
         }
 
-        private static string ContentTypes() => XML +
+        /// <summary>
+        /// Nama lembar yang diterima Excel: tanpa []:*?/\, tidak diawali/diakhiri tanda petik, maks. 31 karakter, bukan
+        /// "History", dan unik tanpa membedakan huruf besar/kecil.
+        /// </summary>
+        public static List<string> SheetNames(IReadOnlyList<string> wanted)
+        {
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var outList = new List<string>(wanted.Count);
+            for (int i = 0; i < wanted.Count; i++)
+            {
+                string name = SafeSheetName(wanted[i], $"Sheet{i + 1}");
+                string candidate = name;
+                for (int n = 2; !used.Add(candidate); n++)
+                {
+                    string suffix = $" ({n})";
+                    candidate = (name.Length + suffix.Length > 31 ? name[..(31 - suffix.Length)] : name) + suffix;
+                }
+                outList.Add(candidate);
+            }
+            return outList;
+        }
+
+        private static string SafeSheetName(string? name, string fallback)
+        {
+            string s = Regex.Replace((name ?? "").Trim(), @"[\\/*?\[\]:]", "_");
+            s = new string(s.Where(ch => ch >= 32).ToArray()).Trim('\'', ' ');
+            if (s.Length > 31) s = s[..31].TrimEnd('\'', ' ');
+            if (s.Length == 0 || s.Equals("History", StringComparison.OrdinalIgnoreCase)) s = fallback;
+            return s;
+        }
+
+        private static string ContentTypes(int sheetCount) => XML +
             "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
             "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
             "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
             "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>" +
-            "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>" +
+            string.Concat(Enumerable.Range(1, sheetCount).Select(i =>
+                $"<Override PartName=\"/xl/worksheets/sheet{i}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>")) +
             "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>" +
             "</Types>";
 
@@ -72,16 +144,25 @@ namespace DepupOfficeDesktop.Core
             "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>" +
             "</Relationships>";
 
-        private static string Workbook(string sheetName) => XML +
-            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" " +
-            "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
-            $"<sheets><sheet name=\"{Esc(sheetName)}\" sheetId=\"1\" r:id=\"rId1\"/></sheets>" +
-            "</workbook>";
+        private static string Workbook(IReadOnlyList<string> names, bool[] hidden, int activeSheet)
+        {
+            var sb = new StringBuilder(XML);
+            sb.Append("<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" ")
+              .Append("xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">");
+            if (activeSheet > 0) sb.Append($"<bookViews><workbookView activeTab=\"{activeSheet}\"/></bookViews>");
+            sb.Append("<sheets>");
+            for (int i = 0; i < names.Count; i++)
+                sb.Append($"<sheet name=\"{Esc(names[i])}\" sheetId=\"{i + 1}\"{(hidden[i] ? " state=\"hidden\"" : "")} r:id=\"rId{i + 1}\"/>");
+            // hasil tersimpan dihitung editor DepUp (atau usang untuk rumus yang tidak dihitungnya): Excel menghitung ulang
+            sb.Append("</sheets><calcPr calcId=\"0\" fullCalcOnLoad=\"1\"/></workbook>");
+            return sb.ToString();
+        }
 
-        private static string WorkbookRels() => XML +
+        private static string WorkbookRels(int sheetCount) => XML +
             "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
-            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>" +
-            "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>" +
+            string.Concat(Enumerable.Range(1, sheetCount).Select(i =>
+                $"<Relationship Id=\"rId{i}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{i}.xml\"/>")) +
+            $"<Relationship Id=\"rId{sheetCount + 1}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>" +
             "</Relationships>";
 
         /// <summary>
@@ -148,7 +229,7 @@ namespace DepupOfficeDesktop.Core
         private static string Worksheet(IReadOnlyList<IReadOnlyList<string>> rows, ISet<int> boldRows, int cols,
             IReadOnlyDictionary<(int Row, int Column), (string Expression, object? Value)>? formulas,
             IReadOnlyDictionary<int, float>? colWidths, IReadOnlyList<CellRange>? merges,
-            Func<int, int, SheetStyle?>? styleOf, StyleBook styles)
+            Func<int, int, SheetStyle?>? styleOf, StyleBook styles, bool selected = false)
         {
             var anchors = new HashSet<(int, int)>();
             if (merges != null) foreach (var m in merges) if (!m.IsSingle) anchors.Add((m.Top, m.Left));
@@ -156,6 +237,7 @@ namespace DepupOfficeDesktop.Core
             sb.Append(XML).Append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
             if (rows.Count > 0)
                 sb.Append($"<dimension ref=\"A1:{ColumnName(cols - 1)}{rows.Count}\"/>");
+            if (selected) sb.Append("<sheetViews><sheetView tabSelected=\"1\" workbookViewId=\"0\"/></sheetViews>");
 
             sb.Append("<cols>");
             if (colWidths != null)
@@ -234,29 +316,8 @@ namespace DepupOfficeDesktop.Core
             return sb.ToString();
         }
 
-        private static double? ParseNumber(string raw)
-        {
-            string s = raw.Trim();
-            if (string.IsNullOrEmpty(s)) return null;
-            s = Regex.Replace(s, @"(?i)\bRp\b|\bIDR\b", "").Replace("$", "").Replace("€", "").Trim();
-            if (string.IsNullOrEmpty(s) || !s.Any(char.IsDigit)) return null;
-            if (!Regex.IsMatch(s, @"^[+\-0-9.,\s]+$")) return null;
-            string compact = Regex.Replace(s, @"\s+", "");
-            if (compact.Length > 1 && compact.StartsWith("0") && !compact.StartsWith("0.") && !compact.StartsWith("0,"))
-                return null;
-
-            string normalized;
-            if (compact.Contains('.') && compact.Contains(','))
-                normalized = compact.Replace(".", "").Replace(',', '.');
-            else if (compact.Count(ch => ch == ',') == 1 && compact.Substring(compact.IndexOf(',') + 1).Length is >= 1 and <= 2)
-                normalized = compact.Replace(',', '.');
-            else if (compact.Count(ch => ch == '.') == 1 && compact.Substring(compact.IndexOf('.') + 1).Length is >= 1 and <= 2)
-                normalized = compact;
-            else
-                normalized = compact.Replace(".", "").Replace(",", "");
-
-            return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
-        }
+        /// <summary>Angka sel teks: aturan yang sama dengan mesin rumus editor (<see cref="SheetNumber.Parse"/>).</summary>
+        private static double? ParseNumber(string raw) => SheetNumber.Parse(raw);
 
         /// <summary>Teks rumus untuk berkas .xlsx (excelFormula Android): tanpa "=", nama fungsi kapital, AVG → AVERAGE, pemisah ";" → ",".</summary>
         public static string ExcelFormula(string f)

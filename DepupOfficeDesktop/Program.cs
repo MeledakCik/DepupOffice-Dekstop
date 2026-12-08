@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Windows.Forms;
 using DepupOfficeDesktop.Core;
 using DepupOfficeDesktop.Forms;
@@ -10,6 +11,17 @@ namespace DepupOfficeDesktop
         [STAThread]
         static void Main(string[] args)
         {
+            // satu jendela per sesi Windows: berkas yang dibuka dari Explorer dikirim ke jendela yang sudah berjalan
+            using var single = SingleInstance.Acquire();
+            if (!single.IsFirst)
+            {
+                string forward = "";
+                try { if (args.Length > 0) forward = Path.GetFullPath(args[0]); }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
+                if (single.Forward(forward)) return;
+                // jendela pertama tidak menjawab: lanjut sebagai jendela baru
+            }
+
             ApplicationConfiguration.Initialize();
             Theme.InstallAutoTheme();          // semua jendela & dialog ikut tema Depup
 
@@ -17,16 +29,23 @@ namespace DepupOfficeDesktop
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) =>
             {
-                try
+                string text = $"Terjadi kesalahan dan proses dibatalkan:\n\n{e.Exception.Message}";
+                try { Msg.Show(text, "Depup Office", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                catch
                 {
-                    MessageBox.Show($"Terjadi kesalahan dan proses dibatalkan:\n\n{e.Exception.Message}",
-                        "DEPUP OFFICE", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    // kotak pesan bergaya gagal (mis. galat saat menggambar UI): pakai kotak pesan Windows
+                    try { MessageBox.Show(text, "Depup Office", MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
                 }
-                catch { }
             };
             AppStorage.Initialize();
             Theme.Init();                      // tema terang / gelap (Ikuti Windows bawaan, seperti Android)
             ProtectedDoc.CleanupLeftovers();   // salinan terdekripsi yang tertinggal (aplikasi ditutup paksa)
+            if (single.IsFirst)
+            {
+                Recovery.CleanupLeftovers();            // salinan pemulihan polos yang tertinggal; yang terenkripsi tetap ditawarkan
+                FileAssociations.RefreshIfRegistered(); // folder aplikasi dipindah: perbarui jalur di menu "Buka dengan"
+            }
+            VaultForm.CleanupTempFolder();     // salinan sementara Brankas yang tertinggal
             // semua jendela (termasuk dialog) memakai ikon logo DepUp, bukan ikon bawaan WinForms
             Application.Idle += (_, _) =>
             {
@@ -39,13 +58,19 @@ namespace DepupOfficeDesktop
             if (args.Length > 0)
             {
                 if (!File.Exists(args[0]))
-                    MessageBox.Show($"Berkas tidak ditemukan:\n{args[0]}", "DEPUP OFFICE", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Msg.Show($"Berkas tidak ditemukan:\n{args[0]}", "Depup Office", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 else if (!AppStorage.IsSupportedDocument(args[0]))
-                    MessageBox.Show(AppStorage.UnsupportedDocumentMessage(args[0]), "DEPUP OFFICE", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Msg.Show(AppStorage.UnsupportedDocumentMessage(args[0]), "Depup Office", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 else
                     initialFile = args[0];
             }
-            Application.Run(new MainForm(initialFile));
+            var main = new MainForm(initialFile);
+            main.Shown += (_, _) => single.Listen(path =>
+            {
+                try { if (!main.IsDisposed) main.BeginInvoke(new Action(() => main.OpenFromOtherInstance(path))); }
+                catch (InvalidOperationException) { }   // jendela sedang ditutup
+            });
+            Application.Run(main);
         }
     }
 }

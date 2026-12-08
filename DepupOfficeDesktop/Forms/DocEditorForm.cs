@@ -60,6 +60,9 @@ namespace DepupOfficeDesktop.Forms
 
         private DocxDocument _doc = null!;
         private string? _savePath;            // null = dokumen baru (Simpan → pilih nama)
+        private AutoRecover? _recover;
+        private Recovery.Entry? _recovered;
+        private Controls.NoticeBar? _recoveredNotice;
         private string _displayName;
         private bool _dirty;
         private float _zoom = 1f;
@@ -79,9 +82,9 @@ namespace DepupOfficeDesktop.Forms
         internal float PxScale => DeviceDpi / 96f * _zoom;
         internal int Px(int twips) => (int)Math.Round(twips / 15.0 * PxScale);
 
-        public DocEditorForm(string? filePath = null, string? templateKey = null)
+        public DocEditorForm(string? filePath = null, string? templateKey = null, Recovery.Entry? recovered = null)
         {
-            Text = "Editor Dokumen Word — Depup Office";
+            Text = "Editor Word — " + Theme.AppName;
             Theme.SetDpi(DeviceDpi);   // ukuran tombol & teks mengikuti skala layar (juga bila dibuka langsung)
             Size = new Size(Theme.S(1180), Theme.S(820));
             MinimumSize = new Size(Theme.S(820), Theme.S(560));
@@ -95,7 +98,7 @@ namespace DepupOfficeDesktop.Forms
                 var d = DocxDocument.Open(filePath);
                 if (d == null)
                 {
-                    MessageBox.Show("Berkas ini bukan dokumen Word (.docx) yang valid.", "Editor Word", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Msg.Show("Berkas ini bukan dokumen Word (.docx) yang valid.", "Editor Word", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     d = NewBlank();
                 }
                 else { _savePath = filePath; _displayName = Path.GetFileName(filePath); }
@@ -119,11 +122,27 @@ namespace DepupOfficeDesktop.Forms
                 ApplyTemplate(templateKey ?? TEMPLATE_BLANK);
             }
 
+            // dokumen hasil pemulihan: sumbernya salinan sementara, tujuan Simpan tetap berkas aslinya
+            if (recovered != null)
+            {
+                _recovered = recovered;
+                _savePath = AutoRecover.UsableOriginal(recovered);
+                if (!string.IsNullOrWhiteSpace(recovered.DisplayName)) _displayName = recovered.DisplayName;
+                _dirty = true;
+            }
+
             BuildUi();
             RebuildDocument();
             _snapTimer.Tick += (s, e) => { _snapTimer.Stop(); _typingSnapshotTaken = false; };
             Application.AddMessageFilter(this);
-            FormClosed += (s, e) => Application.RemoveMessageFilter(this);
+            _recover = new AutoRecover(this, "docx", () => _dirty, p => _doc.Save(p),
+                e => { e.OriginalPath = _savePath; e.DisplayName = _displayName; }, recovered);
+            FormClosed += (s, e) =>
+            {
+                Application.RemoveMessageFilter(this);
+                _recover?.Closed();
+                _recover?.Dispose();
+            };
         }
 
         // ================================================================ dokumen baru & templat
@@ -158,9 +177,10 @@ namespace DepupOfficeDesktop.Forms
             switch (key)
             {
                 case TEMPLATE_SURAT:
-                    P("Surat Lamaran Kerja", StdStyle.Title);
-                    P($"Nomor: 001/LAMARAN/{DateTime.Now.Year}", StdStyle.Subtitle);
-                    P("Kepada Yth.\nHRD Manager\nPT Nama Perusahaan\nDi Tempat", bold: true);
+                    // format surat lamaran perorangan: tempat & tanggal, perihal, tujuan (tanpa nomor surat seperti surat dinas)
+                    P($"(Kota), {DateTime.Now.ToString("d MMMM yyyy", new System.Globalization.CultureInfo("id-ID"))}", align: 2);
+                    P("Perihal: Lamaran Pekerjaan\nLampiran: 4 (empat) berkas");
+                    P("Kepada Yth.\nHRD Manager\nPT Nama Perusahaan\ndi Tempat", bold: true);
                     P("Dengan hormat,");
                     P("Berdasarkan informasi lowongan pekerjaan yang saya peroleh, saya bermaksud mengajukan lamaran kerja untuk posisi yang tersedia di perusahaan Bapak/Ibu.", align: 3);
                     P("Nama: (Nama Lengkap)\nTempat/Tanggal Lahir: (Kota, Tanggal)\nPendidikan Terakhir: (Jenjang / Jurusan)\nAlamat: (Alamat Lengkap)\nNo. HP: (Nomor Aktif)\nEmail: (Alamat Email)");
@@ -242,7 +262,7 @@ namespace DepupOfficeDesktop.Forms
                 case TEMPLATE_HADIR:
                     P("Daftar Hadir", StdStyle.Title);
                     P("Kegiatan\t\t: (Nama Kegiatan / Rapat)\nHari / Tanggal\t: (Hari, Tanggal)\nTempat\t\t: (Lokasi)");
-                    GridTable(new[] { "No", "Nama", "Jabatan / Alamat", "No. HP", "Tanda Tangan" }, 20, new[] { 1, 5, 4, 3, 3 }, numbered: true);
+                    GridTable(new[] { "No", "Nama", "Jabatan / Alamat", "No. HP", "Tanda tangan" }, 20, new[] { 1, 5, 4, 3, 3 }, numbered: true);
                     P($"(Kota), {Today()}", align: 2);
                     P("Mengetahui,\nKetua\n\n\n\n(Nama Lengkap)", align: 2);
                     _displayName = "Daftar Hadir.docx";
@@ -387,6 +407,11 @@ namespace DepupOfficeDesktop.Forms
 
             Controls.Add(_scroll);
             Controls.Add(_statusBar);
+            if (_recovered != null)
+            {
+                _recoveredNotice = AutoRecover.RecoveredNotice(_recovered, _savePath);
+                Controls.Add(_recoveredNotice);
+            }
             Controls.Add(_ribbon);
             Controls.Add(top);
             UpdateTitle();
@@ -452,7 +477,7 @@ namespace DepupOfficeDesktop.Forms
                         .Large(Btn("sign", "Tanda\nTangan", "Sisipkan tanda tangan / stempel dari pustaka", InsertSignature, OfficeButtonKind.Large));
                     break;
                 case 2:   // Tata Letak
-                    page.Group("Pengaturan Halaman")
+                    page.Group("Pengaturan halaman")
                         .Large(Btn("margins", "Margin", "Margin halaman", MarginMenu, OfficeButtonKind.Large, menu: true))
                         .Large(Btn("orientation", "Orientasi", "Potret atau lanskap", OrientationMenu, OfficeButtonKind.Large, menu: true))
                         .Large(Btn("page", "Ukuran", "Ukuran kertas", PaperMenu, OfficeButtonKind.Large, menu: true))
@@ -483,10 +508,10 @@ namespace DepupOfficeDesktop.Forms
         {
             var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
             m.Items.Add("Simpan\tCtrl+S", DepupIcons.Render("download", Theme.S(18), Theme.TEXT), (s, e) => Save());
-            m.Items.Add("Simpan Sebagai…\tCtrl+Shift+S", null, (s, e) => SaveAs());
-            m.Items.Add("Pratinjau, Cetak & Ekspor PDF…", DepupIcons.Render("pdf", Theme.S(18), Theme.TEXT), (s, e) => PreviewDoc());
+            m.Items.Add("Simpan sebagai…\tCtrl+Shift+S", null, (s, e) => SaveAs());
+            m.Items.Add("Pratinjau, cetak & ekspor PDF…", DepupIcons.Render("pdf", Theme.S(18), Theme.TEXT), (s, e) => PreviewDoc());
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add("Pengaturan Halaman…", null, (s, e) => PageSetupDialog());
+            m.Items.Add("Pengaturan halaman…", null, (s, e) => PageSetupDialog());
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Tutup", DepupIcons.Render("close", Theme.S(18), Theme.TEXT), (s, e) => Close());
             _ribbon.ShowFileMenu(m);
@@ -593,7 +618,7 @@ namespace DepupOfficeDesktop.Forms
             int chars = paras.Sum(p => p.Text.Length);
             int noSpace = paras.Sum(p => p.Text.Count(c => !char.IsWhiteSpace(c)));
             int nonEmpty = paras.Count(p => p.Text.Trim().Length > 0);
-            MessageBox.Show(this, $"Kata\t\t\t{words:N0}\nKarakter (tanpa spasi)\t{noSpace:N0}\nKarakter (dengan spasi)\t{chars:N0}\nParagraf\t\t\t{nonEmpty:N0}",
+            Msg.Show(this, $"Kata\t\t\t{words:N0}\nKarakter (tanpa spasi)\t{noSpace:N0}\nKarakter (dengan spasi)\t{chars:N0}\nParagraf\t\t\t{nonEmpty:N0}",
                 "Jumlah Kata", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -700,13 +725,14 @@ namespace DepupOfficeDesktop.Forms
         internal void MarkDirty()
         {
             if (!_dirty) { _dirty = true; UpdateTitle(); }
+            _recover?.Changed();
             _redo.Clear();
         }
 
         private void UpdateTitle()
         {
             _titleLbl.Text = (_dirty ? "● " : "") + _displayName;
-            Text = _displayName + " — Editor Word Depup Office";
+            Text = _displayName + " — Editor Word — " + Theme.AppName;
         }
 
         internal void UpdateStatus()
@@ -770,6 +796,7 @@ namespace DepupOfficeDesktop.Forms
             _doc.Body.Clear(); _doc.Body.AddRange(body);
             _typingSnapshotTaken = false;
             _dirty = true; UpdateTitle();
+            _recover?.Changed();
             RebuildDocument();
         }
 
@@ -940,7 +967,7 @@ namespace DepupOfficeDesktop.Forms
         private void ShowFindReplace(bool replace)
         {
             if (_findForm is { IsDisposed: false }) { _findForm.Activate(); return; }
-            var f = new Form { Text = "Cari & Ganti", ClientSize = new Size(Theme.S(420), Theme.S(196)), FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.Manual, Owner = this, ShowInTaskbar = false, BackColor = Theme.SURFACE };
+            var f = new Form { Text = "Cari & ganti", ClientSize = new Size(Theme.S(420), Theme.S(196)), FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.Manual, Owner = this, ShowInTaskbar = false, BackColor = Theme.SURFACE };
             f.Location = new Point(Right - f.Width - Theme.S(40), Top + Theme.S(140));
             var q = new TextBox { PlaceholderText = "Cari…", Location = new Point(Theme.S(14), Theme.S(14)), Width = Theme.S(392), Font = Theme.FontBody(10.5f) };
             var r = new TextBox { PlaceholderText = "Ganti dengan…", Location = new Point(Theme.S(14), Theme.S(52)), Width = Theme.S(392), Font = Theme.FontBody(10.5f) };
@@ -1038,7 +1065,7 @@ namespace DepupOfficeDesktop.Forms
 
         private void InsertTable()
         {
-            using var dlg = new Form { Text = "Sisipkan Tabel", ClientSize = new Size(Theme.S(300), Theme.S(150)), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, BackColor = Theme.SURFACE };
+            using var dlg = new Form { Text = "Sisipkan tabel", ClientSize = new Size(Theme.S(300), Theme.S(150)), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, BackColor = Theme.SURFACE };
             var lr = new Label { Text = "Baris", Location = new Point(Theme.S(20), Theme.S(22)), AutoSize = true, Font = Theme.FontBody(10f) };
             var nr = new NumericUpDown { Minimum = 1, Maximum = 200, Value = 3, Location = new Point(Theme.S(110), Theme.S(18)), Width = Theme.S(80) };
             var lc = new Label { Text = "Kolom", Location = new Point(Theme.S(20), Theme.S(58)), AutoSize = true, Font = Theme.FontBody(10f) };
@@ -1061,7 +1088,7 @@ namespace DepupOfficeDesktop.Forms
 
         private void InsertImage()
         {
-            using var ofd = new OpenFileDialog { Title = "Pilih Gambar", Filter = "Gambar (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png" };
+            using var ofd = new OpenFileDialog { Title = "Pilih gambar", Filter = "Gambar (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png" };
             if (ofd.ShowDialog(this) != DialogResult.OK) return;
             try
             {
@@ -1075,7 +1102,7 @@ namespace DepupOfficeDesktop.Forms
                 MarkDirty();
                 RebuildDocument(_current?.Para);
             }
-            catch (Exception ex) { MessageBox.Show(this, "Gambar tidak dapat dibaca: " + ex.Message, "Editor Word", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { Msg.Show(this, "Gambar tidak dapat dibaca: " + ex.Message, "Editor Word", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
         private void InsertSignature()
@@ -1107,7 +1134,7 @@ namespace DepupOfficeDesktop.Forms
         private void PageSetupDialog()
         {
             var pg = Page;
-            using var dlg = new Form { Text = "Pengaturan Halaman", ClientSize = new Size(Theme.S(380), Theme.S(250)), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, BackColor = Theme.SURFACE };
+            using var dlg = new Form { Text = "Pengaturan halaman", ClientSize = new Size(Theme.S(380), Theme.S(250)), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, BackColor = Theme.SURFACE };
             Label L(string t, int y) => new() { Text = t, Location = new Point(Theme.S(20), Theme.S(y + 4)), AutoSize = true, Font = Theme.FontBody(10f) };
             var size = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Theme.S(150), Theme.S(20)), Width = Theme.S(200) };
             size.Items.AddRange(new object[] { "A4 (21 × 29,7 cm)", "Letter (21,6 × 27,9 cm)", "F4 / Folio (21,5 × 33 cm)", "Legal (21,6 × 35,6 cm)" });
@@ -1316,7 +1343,7 @@ namespace DepupOfficeDesktop.Forms
         {
             using var sfd = new SaveFileDialog
             {
-                Title = "Simpan Dokumen Word (.docx)",
+                Title = "Simpan dokumen Word (.docx)",
                 InitialDirectory = _savePath != null ? Path.GetDirectoryName(_savePath) : AppStorage.OutDir,
                 FileName = _savePath != null ? Path.GetFileName(_savePath) : _displayName,
                 Filter = "Dokumen Word (*.docx)|*.docx"
@@ -1340,8 +1367,10 @@ namespace DepupOfficeDesktop.Forms
                 var re = DocxDocument.Open(path) ?? throw new IOException("Berkas tersimpan tidak dapat dibuka kembali.");
                 _doc = re; _savePath = path; _displayName = Path.GetFileName(path);
                 _dirty = false; _undo.Clear(); _redo.Clear(); _typingSnapshotTaken = false;
+                _recover?.Saved();
+                if (_recoveredNotice != null) _recoveredNotice.Visible = false;
                 AppStorage.AddRecent(path);
-                AppStorage.SetLastJob("Dokumen Word Disimpan", path);
+                AppStorage.SetLastJob("Dokumen Word disimpan", path);
                 UpdateTitle();
                 var paras = _doc.AllParas();
                 RebuildDocument(focusIdx >= 0 && focusIdx < paras.Count ? paras[focusIdx] : null, caret);
@@ -1350,7 +1379,7 @@ namespace DepupOfficeDesktop.Forms
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Gagal menyimpan dokumen: " + ex.Message, "Editor Word", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Msg.Show(this, "Gagal menyimpan dokumen: " + ex.Message, "Editor Word", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
             finally { Cursor = Cursors.Default; }
@@ -1367,11 +1396,12 @@ namespace DepupOfficeDesktop.Forms
                 using var v = new ViewerForm(tmp);
                 v.ShowDialog(this);
             }
-            catch (Exception ex) { MessageBox.Show(this, "Pratinjau gagal: " + ex.Message, "Editor Word", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { Msg.Show(this, "Pratinjau gagal: " + ex.Message, "Editor Word", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            _recover?.Closing(e);
             if (_dirty && Ui.ShouldAskToSave(e))
             {
                 var choice = Ui.AskSaveChanges(this, _displayName);
@@ -1485,8 +1515,9 @@ namespace DepupOfficeDesktop.Forms
         public void UpdateLabel()
         {
             var lbl = _ed.LabelFor(Box.Para);
-            _label.Visible = !string.IsNullOrEmpty(lbl);
-            if (_label.Visible)
+            bool hasLabel = !string.IsNullOrEmpty(lbl);   // bukan _label.Visible: false selama jendela belum tampil
+            _label.Visible = hasLabel;
+            if (hasLabel)
             {
                 var eff = _ed.Doc.EffPara(Box.Para.Pf);
                 var bf = _ed.Doc.RunBase(Box.Para.Pf).Over(Box.Para.Fmts.FirstOrDefault());
@@ -1497,7 +1528,7 @@ namespace DepupOfficeDesktop.Forms
                 _label.Left = Math.Max(0, _ed.Px(first));
                 _label.Top = _ed.Px(eff.Before ?? 0) + 1;
             }
-            Box.HasLabel = _label.Visible;
+            Box.HasLabel = hasLabel;
             Box.ApplyParaFormat();
         }
 
@@ -1506,7 +1537,7 @@ namespace DepupOfficeDesktop.Forms
             int y = Box.Height;
             if (Box.Para.PageBreak && Box.Para.Origin >= 0) { }
             _imgs.Location = new Point(_ed.Px(_ed.Doc.EffPara(Box.Para.Pf).Left ?? 0), y);
-            Height = y + (_imgs.Visible ? _imgs.Height : 0);
+            Height = y + (_imgs.Controls.Count > 0 ? _imgs.Height : 0);
             _label.BringToFront();
         }
 

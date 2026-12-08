@@ -25,7 +25,7 @@ namespace DepupOfficeDesktop.Core
             }
             catch (Exception ex)
             {
-                MessageBox.Show(owner, $"Gagal mencetak PDF: {ex.Message}", "Cetak Dokumen", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Msg.Show(owner, $"Gagal mencetak PDF: {ex.Message}", "Cetak Dokumen", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -42,7 +42,7 @@ namespace DepupOfficeDesktop.Core
             try { PrintSheetForm.Show(owner, new BitmapPrintSource(new[] { bitmap }), jobName); }
             catch (Exception ex)
             {
-                MessageBox.Show(owner, $"Gagal mencetak gambar: {ex.Message}", "Cetak Gambar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Msg.Show(owner, $"Gagal mencetak gambar: {ex.Message}", "Cetak Gambar", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -51,7 +51,7 @@ namespace DepupOfficeDesktop.Core
             try { PrintSheetForm.Show(owner, new TextPrintSource(title, text), title); }
             catch (Exception ex)
             {
-                MessageBox.Show(owner, $"Gagal mencetak dokumen: {ex.Message}", "Cetak Dokumen", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Msg.Show(owner, $"Gagal mencetak dokumen: {ex.Message}", "Cetak Dokumen", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -72,7 +72,7 @@ namespace DepupOfficeDesktop.Core
             }
             catch (Exception ex)
             {
-                MessageBox.Show(owner, $"Gagal mencetak spreadsheet: {ex.Message}", "Cetak Spreadsheet", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Msg.Show(owner, $"Gagal mencetak spreadsheet: {ex.Message}", "Cetak Spreadsheet", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }

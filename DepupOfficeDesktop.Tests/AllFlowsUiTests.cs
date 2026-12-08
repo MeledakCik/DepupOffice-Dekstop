@@ -147,7 +147,11 @@ public sealed class AllFlowsUiTests(ITestOutputHelper output)
         new("PasswordPdfFlow", x => new[] { new Files(x.Pdf), new OnForm(f => Type(f, 0, "rahasia1") && Type(f, 1, "rahasia1"), "isi password"), Primary() }, "*.pdf"),
         new("UniversalMergeFlow", x => new[] { new Files(x.Pdf, x.Jpg), Primary() }, "*.pdf"),
         new("PdfToWordFlow", x => new Step[] { new Files(x.Pdf) }, "*.docx"),
-        new("ExeToPdfFlow", x => new Step[] { new Files(x.Exe) }, "*.pdf"),
+        new("ExeToPdfFlow", x => new Step[]
+        {
+            new OnForm(f => All(f).OfType<CheckBox>().FirstOrDefault() is { } c && (c.Checked = true), "centang pernyataan hak"),
+            Primary("Lanjutkan"), new Files(x.Exe)
+        }, "*.pdf"),
         new("SlideshowFlow", x => new Step[] { new Files(x.Pptx) }, "*", 0),
         new("InvoiceFlow", x => new[] { Primary() }, "*.pdf"),
         new("CatalogFlow", x => new[] { new OnForm(f =>

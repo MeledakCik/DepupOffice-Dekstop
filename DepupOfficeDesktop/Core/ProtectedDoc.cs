@@ -255,7 +255,7 @@ namespace DepupOfficeDesktop.Core
         private static byte[] PackageOf(byte[] protectedBytes)
         {
             var f = PdfFile.Open(protectedBytes);
-            if (f.Catalog["DepupSecureData"] is not PRef sr) throw new ProtectedDocException("Bukan Dokumen Terlindungi DepUp Office.");
+            if (f.Catalog["DepupSecureData"] is not PRef sr) throw new ProtectedDocException("Bukan Dokumen Terlindungi Depup Office.");
             if (f.Res(sr) is not PStream st) throw new ProtectedDocException("Data lampiran terlindungi rusak.");
             return f.Decode(st, null);
         }
@@ -305,9 +305,9 @@ namespace DepupOfficeDesktop.Core
             if (forged)
             {
                 Honeypot.Trip("forged-doc");
-                throw new ProtectedDocException("Dokumen palsu terdeteksi: dibuat dengan kunci yang dicuri dari aplikasi, bukan oleh DepUp Office.");
+                throw new ProtectedDocException("Dokumen palsu terdeteksi: dibuat dengan kunci yang dicuri dari aplikasi, bukan oleh Depup Office.");
             }
-            throw new ProtectedDocException("Dokumen telah dimodifikasi di luar DepUp Office, atau dibuat dengan versi lama yang terikat model HP.");
+            throw new ProtectedDocException("Dokumen telah dimodifikasi di luar Depup Office, atau dibuat dengan versi lama yang terikat model HP.");
         }
 
         /// <summary>

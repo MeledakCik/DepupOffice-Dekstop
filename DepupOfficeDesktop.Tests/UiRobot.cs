@@ -193,6 +193,16 @@ public sealed class UiRobot : IDisposable
         // kotak proses (Ui.Busy): biarkan sampai selesai
         if (!All(f).OfType<ButtonBase>().Any() && All(f).OfType<ProgressBar>().Any()) return;
         if (!Fresh(f.Handle, 0.8)) return;
+        if (f is DepupOfficeDesktop.Forms.MessageDlg md)
+        {
+            // kotak pesan bergaya Depup (pengganti MessageBox): dicatat & dijawab seperti kotak pesan Windows
+            bool yes = false;
+            if (_steps.TryPeek(out var st) && st is Answer a) { _steps.Dequeue(); yes = a.Yes; }
+            Messages.Add($"{md.Caption}: {md.Body}");
+            Log.Add($"pesan «{md.Caption}»: {md.Body.Replace("\n", " ")} → {(yes ? "Ya" : "Tidak/OK")}");
+            md.Answer(yes);
+            return;
+        }
         if (_steps.TryPeek(out var s) && s is OnForm on)
         {
             if (on.Act(f)) { _steps.Dequeue(); Log.Add($"dialog «{f.Text}»: {on.Note}"); }
