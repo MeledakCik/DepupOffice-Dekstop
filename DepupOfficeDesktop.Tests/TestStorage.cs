@@ -121,6 +121,9 @@ public sealed class TestStorage : IDisposable
     public void Dispose()
     {
         Notes.UseFileForTests(null);
+        // Riwayat memakai SQLite dengan pool koneksi: tanpa ini depup_history.db tetap terbuka, folder uji gagal dihapus,
+        // dan setiap uji meninggalkan satu folder depup-all-* di %TEMP%.
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         for (int i = 0; i < 3; i++)
         {
             try { Directory.Delete(Root, true); return; }
