@@ -151,7 +151,7 @@ namespace DepupOfficeDesktop.Core.Office
             string main = pkg.MainPart() ?? "word/document.xml";
             var c = new Ctx(pkg, main);
             foreach (var ld in new Action<Ctx>[] { LoadTheme, LoadStyles, LoadNumbering, LoadSettings, LoadNotes })
-                try { ld(c); } catch { }
+                try { ld(c); } catch (Exception ex) { AppLog.Write("Pratinjau Word: " + ld.Method.Name + " dilewati", ex); }
             var doc = pkg.Xml(main) ?? throw new ArgumentException("document.xml tidak ada");
             var body = doc.First("body") ?? throw new ArgumentException("body tidak ada");
             c.Rels = pkg.Rels(main);

@@ -222,7 +222,7 @@ namespace DepupOfficeDesktop.Core
                         }
                         pages.Add(bmp);
                     }
-                    catch { }
+                    catch (Exception ex) { AppLog.Write("Gambar JPEG di dalam PDF dilewati", ex); }
                 }
 
                 if (pages.Count > 0) return pages;

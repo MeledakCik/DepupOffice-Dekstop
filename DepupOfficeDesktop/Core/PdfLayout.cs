@@ -44,7 +44,7 @@ namespace DepupOfficeDesktop.Core
                 var l = _load; if (l == null) return;
                 _load = null;
                 (byte[]? Jpeg, byte[]? Png, int W, int H)? r = null;
-                try { r = l(); } catch { }
+                try { r = l(); } catch (Exception ex) { AppLog.Write("Gambar di halaman PDF tidak bisa dibaca", ex); }
                 if (r is { } v) { _jpeg = v.Jpeg; _png = v.Png; _w = v.W; _h = v.H; }
             }
             public byte[]? Jpeg { get { Load(); return _jpeg; } }

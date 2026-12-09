@@ -236,7 +236,7 @@ namespace DepupOfficeDesktop.Core
                         c.Image(bmp, new RectangleF(left + 8 + (bw - dw) / 2, top + 8 + (bh - dh) / 2, dw, dh), 255, 85, 900);
                         textLeft = left + 100;
                     }
-                    catch { }
+                    catch (Exception ex) { AppLog.Write("Katalog: foto produk tidak bisa dibaca", ex); }
                 }
                 float tw = left + colW - textLeft - 10;
                 c.Text(Clip(it.Title, tw, 13, true), textLeft, top + 28, 13, Ink, true);

@@ -815,7 +815,7 @@ namespace DepupOfficeDesktop.Forms
                     return;
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write("Tempel gambar ke slide gagal", ex); }
             if (_clip is { Count: > 0 })
             {
                 Commit(() =>
@@ -845,7 +845,7 @@ namespace DepupOfficeDesktop.Forms
                     });
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write("Tempel ke slide gagal", ex); }
         }
 
         private void Arrange(int delta)

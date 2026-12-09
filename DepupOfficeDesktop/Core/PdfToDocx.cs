@@ -185,9 +185,9 @@ namespace DepupOfficeDesktop.Core
             if (noText && scan != null && po.Images.Any(i => (i.X1 - i.X0) * (i.Y1 - i.Y0) > pageArea * 0.4f))
             {
                 List<string>? blocks = null;
-                if (ocr) { try { blocks = scan.Ocr(idx); } catch { } }
+                if (ocr) { try { blocks = scan.Ocr(idx); } catch (Exception ex) { AppLog.Write($"PDF ke Word: OCR halaman {idx + 1} gagal", ex); } }
                 (byte[], int, int)? img = null;
-                if (ocr && (blocks == null || blocks.Count == 0)) { try { img = scan.PageImage(idx); } catch { } }
+                if (ocr && (blocks == null || blocks.Count == 0)) { try { img = scan.PageImage(idx); } catch (Exception ex) { AppLog.Write($"PDF ke Word: gambar halaman {idx + 1} gagal dibuat", ex); } }
                 return new Plan(po.W, po.H, new(), "", 54f, po.W - 54f, 54f, po.H - 54f, blocks, img, true);
             }
 

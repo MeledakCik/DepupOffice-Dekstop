@@ -312,7 +312,7 @@ namespace DepupOfficeDesktop.Forms
                 }
             };
             AppStorage.AddRecent(path);
-            try { await _historyService.RecordOpenedAsync(path); } catch { }
+            try { await _historyService.RecordOpenedAsync(path); } catch (Exception ex) { AppLog.Write("Riwayat berkas gagal dicatat", ex); }
             try
             {
                 if (IsDisposed || Disposing) opt.OnClosed();
@@ -790,7 +790,7 @@ namespace DepupOfficeDesktop.Forms
             if (!ok || rows == null) return;
             if (rows.Count == 0) { Msg.Show(this, "Tabel atau teks tidak terdeteksi pada foto ini." + (PdfEngine.LastOcrError != null ? "\n" + PdfEngine.LastOcrError : ""), "Tabel ke Excel"); return; }
             string outX = AppStorage.NewOut("Tabel_" + AppStorage.BaseName(Path.GetFileName(src)), "xlsx");
-            XlsxWriter.Write(outX, "Hasil Scan", rows, new HashSet<int> { 0 });
+            XlsxWriter.Write(outX, "Hasil pindai", rows, new HashSet<int> { 0 });
             AppStorage.AddRecent(outX);
             using var d = new Dlg("Tabel berhasil dipindai", $"{rows.Count} baris • {rows.Max(r => r.Count)} kolom • {Path.GetFileName(outX)}", 680);
             var g = Grid(d, Enumerable.Range(0, rows.Max(r => r.Count)).Select(XlsxWriter.ColumnName).ToArray(), rows.Take(200).Select(r => r.ToArray()), 300);
@@ -867,7 +867,7 @@ namespace DepupOfficeDesktop.Forms
                             res.Save(Path.Combine(outDir, Path.GetFileNameWithoutExtension(files[i]) + "_wm.png"), System.Drawing.Imaging.ImageFormat.Png);
                             done++;
                         }
-                        catch { }
+                        catch (Exception ex) { AppLog.Write("Watermark foto massal: " + Path.GetFileName(files[i]) + " dilewati", ex); }
                     }
                     return done;
                 });
@@ -927,7 +927,7 @@ namespace DepupOfficeDesktop.Forms
         {
             using var d = new Dlg("Cari teks di dalam berkas", "Mencari kata kunci di isi PDF, Word, Excel & PowerPoint (folder DepupOffice + berkas terakhir)", 680, 760);
             var q = d.Field("Kata kunci (minimal 2 huruf):", _searchQuery);
-            var deep = d.Check("Termasuk PDF hasil scan (OCR, lebih lambat — maks. 15 halaman per berkas)", true);
+            var deep = d.Check("Termasuk PDF hasil pindai (OCR, lebih lambat — maks. 15 halaman per berkas)", true);
             var list = d.Add(new ListView { View = View.Details, FullRowSelect = true, Height = SS(330), Font = Theme.FontBody(9.5f), HeaderStyle = ColumnHeaderStyle.Nonclickable });
             list.Columns.Add("Berkas", SS(180)); list.Columns.Add("Lokasi", SS(90)); list.Columns.Add("Cuplikan", SS(340));
             var status = d.Label("", false, Theme.MUTED);

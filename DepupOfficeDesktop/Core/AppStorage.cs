@@ -38,6 +38,10 @@ namespace DepupOfficeDesktop.Core
         public bool AutoRecover { get; set; } = true;
         /// <summary>Pengguna sudah menyatakan berhak memakai EXE ke PDF (cukup sekali, tidak ditanya tiap sesi).</summary>
         public bool ExeRightsConfirmed { get; set; }
+        /// <summary>Batas ukuran Kompres PDF terakhir dalam KB seperti tertulis di pengumuman (0 = tanpa target, pakai tingkat).</summary>
+        public int CompressTargetKb { get; set; } = 500;
+        /// <summary>Tingkat Kompres PDF tanpa target: 0 = ringan, 1 = sedang, 2 = tinggi.</summary>
+        public int CompressLevel { get; set; } = 1;
 
         // PdfSettings (Util.kt)
         public float PdfDefaultZoom { get; set; } = 1.0f;
@@ -219,7 +223,7 @@ namespace DepupOfficeDesktop.Core
                 }
                 File.Move(temp, ConfigFilePath, overwrite: true);
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write("Pengaturan gagal disimpan", ex); }
             finally
             {
                 try { if (File.Exists(temp)) File.Delete(temp); } catch { }
@@ -355,9 +359,11 @@ namespace DepupOfficeDesktop.Core
                 var drive = new DriveInfo(root);
                 return (drive.AvailableFreeSpace, drive.TotalSize);
             }
-            catch
+            catch (Exception ex)
             {
-                return (50L * 1024 * 1024 * 1024, 256L * 1024 * 1024 * 1024);
+                // jangan menebak angka: 0 = tidak diketahui, Pengaturan menampilkan "–"
+                AppLog.Write("Ukuran disk tidak bisa dibaca", ex);
+                return (0, 0);
             }
         }
 

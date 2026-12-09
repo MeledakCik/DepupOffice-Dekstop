@@ -820,64 +820,71 @@ namespace DepupOfficeDesktop.Forms
         {
             if (!PdfEngine.EnsureUnlocked(this, pdfPath)) return;
             long before = new FileInfo(pdfPath).Length;
-            using var dlg = new Form
+
+            // Batas unggah berbeda di tiap seleksi (SSCASN/CPNS, BUMN, kampus) dan bisa berubah tiap tahun:
+            // pilihan umum ditambah ukuran sendiri. Pilihan terakhir diingat.
+            int[] presets = { 200, 500, 1000, 2000 };
+            const int Custom = 4, NoTarget = 5;
+            int last = AppStorage.Config.CompressTargetKb;
+            int found = Array.IndexOf(presets, last);
+            int initial = last <= 0 ? NoTarget : found >= 0 ? found : Custom;
+
+            using var d = new Dlg("Kompres PDF", $"{Path.GetFileName(pdfPath)} • {AppStorage.FmtSize(before)}", 480);
+            var target = d.Choice("Ukuran hasil", new[]
             {
-                Text = "Kompres PDF sesuai target (SSCASN / CPNS / BUMN)",
-                Size = new Size(480, 320),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false,
-                BackColor = Theme.SURFACE
-            };
-
-            dlg.Controls.Add(new Label
+                "Maksimal 200 KB", "Maksimal 500 KB", "Maksimal 1 MB", "Maksimal 2 MB", "Ukuran lain…", "Tanpa target, pilih tingkat kompresi"
+            }, initial);
+            var customLabel = d.Label("Ukuran maksimal (KB)");
+            var custom = d.Number("", 30, 100_000, last > 0 ? last : 300);
+            var levelLabel = d.Label("Tingkat kompresi");
+            var level = d.Choice("", new[] { "Ringan, kualitas terjaga", "Sedang", "Tinggi, ukuran terkecil" }, Math.Clamp(AppStorage.Config.CompressLevel, 0, 2));
+            d.Label("Batas ukuran unggah bisa berbeda di tiap seleksi. Periksa pengumuman resminya, lalu pilih atau isi ukurannya.", top: 8);
+            void Sync()
             {
-                Text = $"Berkas: {Path.GetFileName(pdfPath)}\nUkuran Saat Ini: {AppStorage.FmtSize(before)}",
-                Font = Theme.FontLabel(10f),
-                ForeColor = Theme.TEXT,
-                Location = new Point(20, 16),
-                Size = new Size(420, 44)
-            });
+                int i = target.SelectedIndex;
+                customLabel.Visible = custom.Visible = i == Custom;
+                levelLabel.Visible = level.Visible = i == NoTarget;
+                d.Refit();
+            }
+            target.SelectedIndexChanged += (s, e) => Sync();
+            // disembunyikan saat Load (setelah semua isian punya handle): isian yang handle-nya baru dibuat belakangan
+            // bisa berpindah urutan di FlowLayoutPanel, mis. kotak angka muncul di atas labelnya
+            d.Load += (s, e) => Sync();
 
-            var rbTarget = new RadioButton { Text = "Target ukuran presisi (SSCASN / CPNS):", Checked = true, Font = Theme.FontLabel(9.5f), Location = new Point(20, 68), AutoSize = true };
-            var cmbTarget = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(40, 94), Width = 390 };
-            int[] targetVals = { 200, 500, 1000, 2000 };
-            cmbTarget.Items.AddRange(new object[] { "< 200 KB", "< 500 KB (Rekomendasi SSCASN)", "< 1 MB", "< 2 MB" });
-            cmbTarget.SelectedIndex = 1;
-
-            var rbLevel = new RadioButton { Text = "Atau pilih tingkat kompresi:", Font = Theme.FontLabel(9.5f), Location = new Point(20, 134), AutoSize = true };
-            var cmbLevel = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(40, 160), Width = 390 };
-            cmbLevel.Items.AddRange(new object[] { "Ringan", "Sedang", "Tinggi" });
-            cmbLevel.SelectedIndex = 1;
-
-            var btnCompress = Theme.CreateButton("Kompres sekarang", true, Theme.TEAL, 40, 410);
-            btnCompress.Location = new Point(20, 210);
-            btnCompress.Click += (s, e) =>
+            d.Action("Kompres", true, () =>
             {
+                int i = target.SelectedIndex;
+                int? limitKb = i == NoTarget ? null : i == Custom ? (int)custom.Value : presets[Math.Clamp(i, 0, presets.Length - 1)];
+                int lvl = Math.Clamp(level.SelectedIndex, 0, 2);
+                AppStorage.Config.CompressTargetKb = limitKb ?? 0;
+                AppStorage.Config.CompressLevel = lvl;
+                AppStorage.SaveConfig();
+                d.Close();
+
+                // Portal unggah menghitung 1 KB sebagai 1000 atau 1024 byte. Target dihitung dengan 1000 byte
+                // supaya hasilnya lolos di keduanya (mesin kompres memakai 1 KB = 1024 byte).
+                int? engineKb = limitKb is int kb ? Math.Max(1, (int)(kb * 1000L / 1024)) : null;
                 string outPdf = AppStorage.NewOut("kompres", "pdf");
-                int? target = rbTarget.Checked ? targetVals[Math.Clamp(cmbTarget.SelectedIndex, 0, 3)] : null;
-                int level = Math.Clamp(cmbLevel.SelectedIndex, 0, 2);
-                if (!Ui.Busy(dlg, "Mengompres PDF…", progress =>
+                if (!Ui.Busy(this, "Mengompres PDF…", progress =>
                 {
-                    if (target is int kb) PdfEngine.CompressToTarget(pdfPath, kb, outPdf, progress);
-                    else PdfEngine.Compress(pdfPath, level, outPdf, progress);
+                    if (engineKb is int ekb) PdfEngine.CompressToTarget(pdfPath, ekb, outPdf, progress);
+                    else PdfEngine.Compress(pdfPath, lvl, outPdf, progress);
                 })) return;
 
                 long after = new FileInfo(outPdf).Length;
                 AppStorage.AddRecent(outPdf);
                 AppStorage.SetLastJob("Kompres PDF", outPdf);
-                dlg.Close();
                 string detail = $"Sebelum: {AppStorage.FmtSize(before)}  →  Sesudah: {AppStorage.FmtSize(after)}";
-                if (target is int targetKb && after > targetKb * 1024L)
-                    detail += $"\nUkuran terkecil masih di atas target {targetKb} KB.";
+                if (limitKb is int limit && after > limit * 1000L)
+                    detail += $"\nUkuran terkecil masih di atas batas {LimitText(limit)}. Coba pisah PDF menjadi beberapa berkas.";
                 else if (after == before) detail += "\nUkuran asli dipertahankan.";
                 ShowOperationResultDialog("Hasil kompresi PDF", outPdf, detail);
                 RenderCurrentTab();
-            };
+            });
+            d.Action("Batal", false, d.Close, Theme.TEXT);
+            d.ShowDialog(this);
 
-            dlg.Controls.AddRange(new Control[] { rbTarget, cmbTarget, rbLevel, cmbLevel, btnCompress });
-            ShowScaledDialog(dlg);
+            static string LimitText(int kb) => kb >= 1000 && kb % 1000 == 0 ? $"{kb / 1000} MB" : $"{kb} KB";
         }
 
         // --- 7. Konversi Massal (Batch) ---

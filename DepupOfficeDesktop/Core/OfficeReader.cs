@@ -141,7 +141,7 @@ namespace DepupOfficeDesktop.Core
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write("Teks dokumen Word tidak terbaca utuh", ex); }
             return outList;
         }
 
@@ -906,7 +906,7 @@ namespace DepupOfficeDesktop.Core
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write("Isi paket Office tidak terbaca utuh", ex); }
             return outMap;
         }
     }

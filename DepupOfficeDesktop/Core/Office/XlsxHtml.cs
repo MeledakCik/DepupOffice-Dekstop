@@ -68,10 +68,10 @@ namespace DepupOfficeDesktop.Core.Office
             var wb = pkg.Xml(wbPath) ?? throw new ArgumentException("workbook.xml tidak ada");
             c.Date1904 = wb.First("workbookPr")?.Attr("date1904") is "1" or "true";
             OPackage.Rel? R(string suffix) => wbRels.Values.FirstOrDefault(r => r.Type.EndsWith(suffix, StringComparison.Ordinal));
-            if (R("/theme") is { } th) try { LoadTheme(c, th.Target); } catch { }
-            if (R("/styles") is { } st) try { LoadStyles(c, st.Target); } catch { }
-            if (R("/sharedStrings") is { } ss) try { LoadShared(c, ss.Target); } catch { }
-            try { LoadCellImages(c, wbRels); } catch { }
+            if (R("/theme") is { } th) try { LoadTheme(c, th.Target); } catch (Exception ex) { AppLog.Write("Pratinjau Excel: tema dilewati", ex); }
+            if (R("/styles") is { } st) try { LoadStyles(c, st.Target); } catch (Exception ex) { AppLog.Write("Pratinjau Excel: gaya sel dilewati", ex); }
+            if (R("/sharedStrings") is { } ss) try { LoadShared(c, ss.Target); } catch (Exception ex) { AppLog.Write("Pratinjau Excel: teks bersama dilewati", ex); }
+            try { LoadCellImages(c, wbRels); } catch (Exception ex) { AppLog.Write("Pratinjau Excel: gambar sel dilewati", ex); }
 
             var sheets = wb.All("sheet").Select(s =>
             {

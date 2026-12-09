@@ -65,14 +65,26 @@ namespace DepupOfficeDesktop.Forms
             Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.LINE });
             Controls.Add(head);
             ClientSize = new Size(w, Math.Max(1, Math.Min(S(maxHeight), wa.Height - S(60))));
+            _maxHeight = maxHeight;
+            _head = head;
             Shown += (s, e) => FitHeight(maxHeight, head.Height);
         }
 
+        private readonly int _maxHeight;
+        private readonly Panel _head;
+
         public int InnerWidth => _innerW;
+
+        /// <summary>Sesuaikan tinggi lagi setelah isian ditampilkan/disembunyikan (mis. pilihan "Ukuran lain").</summary>
+        public void Refit()
+        {
+            if (Visible) FitHeight(_maxHeight, _head.Height);
+        }
 
         private void FitHeight(int maxHeight, int headerHeight)
         {
-            int content = Body.Controls.Cast<Control>().Sum(c => c.Height + c.Margin.Vertical) + Body.Padding.Vertical + S(8);
+            // isian yang disembunyikan tidak ikut dihitung (dipanggil saat jendela sudah tampil, jadi Visible = keadaan sebenarnya)
+            int content = Body.Controls.Cast<Control>().Where(c => c.Visible).Sum(c => c.Height + c.Margin.Vertical) + Body.Padding.Vertical + S(8);
             int want = headerHeight + content + _actions.Height;
             var wa = Screen.FromControl(this).WorkingArea;
             int limit = Math.Max(1, Math.Min(S(maxHeight), wa.Height - S(60)));
@@ -289,8 +301,16 @@ namespace DepupOfficeDesktop.Forms
         public static bool Busy(IWin32Window owner, string message, Action<Action<int, int>> work) =>
             Busy<bool>(owner, message, p => { work(p); return true; }).ok;
 
-        public static void ShowError(IWin32Window? owner, Exception ex) =>
-            Msg.Show(owner, ErrorText(ex), "Depup Office", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        public static void ShowError(IWin32Window? owner, Exception ex)
+        {
+            string text = ErrorText(ex);
+            var inner = ex;
+            while (inner is AggregateException ae && ae.InnerException != null) inner = ae.InnerException;
+            // salah kata sandi atau link yang tidak bisa dibuka bukan galat aplikasi: tidak perlu dicatat
+            if (inner is not (PdfPasswordException or ProtectedDocException or LinkFetch.LinkException))
+                AppLog.Write("Ditampilkan ke pengguna: " + text, inner);
+            Msg.Show(owner, text, "Depup Office", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
 
         /// <summary>Pesan galat untuk pengguna: pesan aplikasi apa adanya, galat .NET diterjemahkan ke kalimat biasa.</summary>
         internal static string ErrorText(Exception ex)

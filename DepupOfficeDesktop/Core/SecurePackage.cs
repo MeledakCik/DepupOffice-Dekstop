@@ -331,7 +331,7 @@ namespace DepupOfficeDesktop.Core
                 if (File.Exists(StorePath))
                     return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(StorePath)) ?? new();
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write("Simpanan kode dokumen terlindungi tidak bisa dibaca", ex); }
             return new();
         }
 
@@ -368,7 +368,7 @@ namespace DepupOfficeDesktop.Core
                     if (enc == null) return;
                     var d = Read(); d[Slot(docId)] = Convert.ToBase64String(enc); Write(d);
                 }
-                catch { }
+                catch (Exception ex) { AppLog.Write("Kode dokumen terlindungi gagal diingat", ex); }
             }
         }
 

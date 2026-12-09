@@ -140,11 +140,11 @@ namespace DepupOfficeDesktop.Forms
             settingsItem.SetActive(_currentTab == TAB_ME, animate: false);
             _navItems[TAB_ME] = settingsItem;
             nav.Controls.Add(settingsItem);
+            // Pindai dokumen sudah menjadi ubin utama Beranda (dan ada di Alat), jadi tidak diulang di sini.
             var shortcuts = new (string Caption, NavItemIcon Icon, Action Act)[]
             {
                 ("Catatan", NavItemIcon.Book, () => RunGuarded(OpenNotes)),
                 ("Brankas", NavItemIcon.Vault, () => RunGuarded(OpenVault)),
-                ("Scan dokumen", NavItemIcon.Scan, () => RunGuarded(() => StartScanFlow())),
             };
             for (int i = shortcuts.Length - 1; i >= 0; i--)
             {
@@ -667,7 +667,7 @@ namespace DepupOfficeDesktop.Forms
             var quick = new Panel { Width = w, Margin = new Padding(0, S(4), 0, S(6)) };
             var tiles = new[]
             {
-                ActionTile(qw, CardIcon.Scan, "Scan dokumen", "Foto kertas jadi PDF", true, _ => StartScanFlow()),
+                ActionTile(qw, CardIcon.Scan, "Pindai dokumen", "Foto kertas jadi PDF", true, _ => StartScanFlow()),
                 ActionTile(qw, CardIcon.Folder, "Buka berkas", "Ctrl+O · seret berkas", false, _ => PickAndOpenSupportedFile(), OpenAnyMenu),
                 ActionTile(qw, CardIcon.DocAdd, "Dokumen baru", "Word, Excel, presentasi", false, NewDocumentMenu),
                 ActionTile(qw, CardIcon.Edit, "Edit PDF", "Teks, gambar, TTD", false, _ => StartPdfEditorFlow()),
@@ -1303,12 +1303,39 @@ namespace DepupOfficeDesktop.Forms
             Control body = _historySnapshot switch
             {
                 { Count: > 0 } recent => RecentCovers(width, recent),
-                { Count: 0 } => new Panel { Width = width, Height = 0, Margin = Padding.Empty },   // Android: bagian disembunyikan bila kosong
+                { Count: 0 } => HomeStarter(width),   // pengguna baru: alat populer, bukan halaman kosong
                 _ when _historyError != null => CreateEmptyState(width, CardIcon.Folder, "Riwayat tidak dapat dimuat", _historyError),
-                _ => CreateEmptyState(width, CardIcon.Folder, "Memuat riwayat…", "")
+                // riwayat dimuat sekejap: tanpa kartu "Memuat…" yang langsung diganti (tata letak tidak melompat)
+                _ => new Panel { Width = width, Height = 0, Margin = Padding.Empty }
             };
             ReplaceRows(panel, body);
-            if (_homeRecentHeader is { IsDisposed: false } hdr) hdr.Visible = _historySnapshot is not { Count: 0 };
+            if (_homeRecentHeader is { IsDisposed: false } hdr) hdr.Visible = _historySnapshot is { Count: > 0 } || _historyError != null;
+        }
+
+        /// <summary>
+        /// Beranda saat belum ada riwayat: empat alat yang paling sering dicari, satu baris di layar lebar dan 2 × 2 di
+        /// jendela sempit (tidak pernah menyisakan satu ubin sendirian). Begitu ada berkas dibuka, tempat ini diisi "Baru dibuka".
+        /// </summary>
+        private Control HomeStarter(int width)
+        {
+            var box = new Panel { Width = width, Margin = Padding.Empty };
+            var header = CreateSectionHeader("Alat populer", "Semua alat", width, () => SelectTab(TAB_TOOLS));
+            header.Location = new Point(0, header.Margin.Top);
+            box.Controls.Add(header);
+
+            int gap = S(14), cols = (width - gap * 3) / 4 >= S(200) ? 4 : 2;
+            int tw = (width - gap * (cols - 1)) / cols;
+            var tiles = new[] { "Gabung PDF", "Kompres PDF presisi", "PDF ke Word", "Gambar ke PDF" }
+                .Select(title => SharedToolTile(title)(tw)).ToList();
+            int rowH = tiles.Max(t => t.Height), top = header.Bottom + header.Margin.Bottom + S(4);
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                tiles[i].Height = rowH;
+                tiles[i].Location = new Point(i % cols * (tw + gap), top + i / cols * (rowH + gap));
+                box.Controls.Add(tiles[i]);
+            }
+            box.Height = tiles[^1].Bottom + S(6);
+            return box;
         }
 
         private Control? _homeRecentHeader;
@@ -1379,6 +1406,17 @@ namespace DepupOfficeDesktop.Forms
         }
 
         // ================= ALAT =================
+
+        /// <summary>Ubin alat yang tampil di dua tempat (tab Alat dan Beranda pengguna baru): satu definisi.</summary>
+        private Func<int, Control> SharedToolTile(string title) => title switch
+        {
+            "Gabung PDF" => tw => CreateFeatureTile(tw, title, "Satukan beberapa PDF, urutan bebas", "", Theme.RED, Theme.RED_BG, MergePdfFlow),
+            "Kompres PDF presisi" => tw => CreateFeatureTile(tw, title, "Maksimal 200 KB, 500 KB, 1 MB, atau ukuran lain", "CPNS", Theme.RED, Theme.RED_BG, CompressPdfFlow),
+            "PDF ke Word" => tw => CreateFeatureTile(tw, title, "Ubah PDF ke .docx yang bisa diedit", "Baru", Theme.SKY, Theme.SKY_BG, PdfToWordFlow),
+            "Gambar ke PDF" => tw => CreateFeatureTile(tw, title, "Gabung foto jadi satu PDF", "", Theme.SKY, Theme.SKY_BG, ImagesToSinglePdfFlow),
+            _ => throw new ArgumentOutOfRangeException(nameof(title), title, "Ubin alat bersama tidak dikenal")
+        };
+
         private void BuildToolsTab(FlowLayoutPanel p)
         {
             int w = GetContentWidth();
@@ -1412,12 +1450,12 @@ namespace DepupOfficeDesktop.Forms
 
             p.Controls.Add(CreateSectionHeader("Kelola PDF", "", w));
             p.Controls.Add(CreateGrid(w, 240,
-                tw => CreateFeatureTile(tw, "Gabung PDF", "Satukan beberapa PDF, urutan bebas", "", Theme.RED, Theme.RED_BG, MergePdfFlow),
+                SharedToolTile("Gabung PDF"),
                 tw => CreateFeatureTile(tw, "Pisah PDF", "Ambil halaman tertentu", "", Theme.RED, Theme.RED_BG, SplitPdfFlow),
                 tw => CreateFeatureTile(tw, "Susun halaman", "Urutkan, putar, atau hapus halaman", "", Theme.RED, Theme.RED_BG, OrganizePdfFlow),
                 tw => CreateFeatureTile(tw, "Hapus halaman kosong", "Periksa dan pilih halaman kosong sebelum menyimpan salinan", "", Theme.RED, Theme.RED_BG, RemoveBlankPagesFlow),
                 tw => CreateFeatureTile(tw, "Nomor halaman PDF", "Tambahkan Hal X dari Y & Header", "", Theme.RED, Theme.RED_BG, PageNumberFlow),
-                tw => CreateFeatureTile(tw, "Kompres PDF presisi", "Target < 200 KB / 500 KB / 1 MB", "CPNS", Theme.RED, Theme.RED_BG, CompressPdfFlow),
+                SharedToolTile("Kompres PDF presisi"),
                 tw => CreateFeatureTile(tw, "Ambil gambar", "Simpan foto di dalam PDF", "", Theme.RED, Theme.RED_BG, ExtractPdfImagesFlow),
                 tw => CreateFeatureTile(tw, "Edit PDF", "Ubah teks, tambah gambar & tanda tangan", "Baru", Theme.RED, Theme.RED_BG, StartPdfEditorFlow),
                 tw => CreateFeatureTile(tw, "Coret-coret PDF", "Tulis dengan pena, stabilo, catatan, dan tanda tangan", "", Theme.RED, Theme.RED_BG, () => StartPdfEditorFlow(annotate: true)),
@@ -1426,11 +1464,11 @@ namespace DepupOfficeDesktop.Forms
 
             p.Controls.Add(CreateSectionHeader("Konversi", "", w));
             p.Controls.Add(CreateGrid(w, 240,
-                tw => CreateFeatureTile(tw, "PDF ke Word", "Ubah PDF ke .docx yang bisa diedit", "Baru", Theme.SKY, Theme.SKY_BG, PdfToWordFlow),
+                SharedToolTile("PDF ke Word"),
                 tw => CreateFeatureTile(tw, "PDF bisa dicari", "Sisipkan teks OCR pada halaman hasil pindai", "", Theme.SKY, Theme.SKY_BG, SearchablePdfFlow),
                 tw => CreateFeatureTile(tw, "Office ke PDF", "Ekspor Word, Excel, dan PowerPoint dari pratinjau", "", Theme.SKY, Theme.SKY_BG, OfficeToPdfFlow),
                 tw => CreateFeatureTile(tw, "PDF ke JPG", "Simpan setiap halaman sebagai gambar", "", Theme.RED, Theme.RED_BG, PdfToJpgFlow),
-                tw => CreateFeatureTile(tw, "Gambar ke PDF", "Gabung foto jadi satu PDF", "", Theme.SKY, Theme.SKY_BG, ImagesToSinglePdfFlow),
+                SharedToolTile("Gambar ke PDF"),
                 tw => CreateFeatureTile(tw, "Konversi massal", "Banyak foto jadi PDF terpisah", "", Theme.SKY, Theme.SKY_BG, BatchImagesToPdfFlow),
                 tw => CreateFeatureTile(tw, "EXE ke PDF", "Ambil PDF dari .exe milik Anda sendiri", "", Theme.SKY, Theme.SKY_BG, ExeToPdfFlow),
                 tw => CreateFeatureTile(tw, "Putar presentasi", "PPTX / PDF layar penuh, laser & timer", "", Theme.SKY, Theme.SKY_BG, SlideshowFlow)));
@@ -1511,22 +1549,26 @@ namespace DepupOfficeDesktop.Forms
                     return lbl;
                 }
                 st.Controls.Add(RightText(AppStorage.FmtSize(vaultSize + outSize), Theme.FontLabel(10.5f), Theme.TEXT, S(18)));
-                // bilah = kapasitas disk PC: bagian Depup (biru/ungu) tampil sebagai irisan kecil, bukan bilah penuh
+                // Bilah = seluruh disk, bukan pemakaian Depup: diberi judul sendiri supaya bagian abu-abu
+                // (aplikasi lain) tidak terbaca sebagai milik Depup Office.
+                string drive = (Path.GetPathRoot(AppStorage.OutDir) ?? "").TrimEnd('\\');
+                st.Controls.Add(L(drive.Length > 0 ? $"Disk {drive}" : "Disk", Theme.FontBody(9f), Theme.MUTED, S(20), S(50)));
+                if (total > 0) st.Controls.Add(RightText($"Kapasitas {AppStorage.FmtGb(total)}", Theme.FontBody(9f), Theme.MUTED, S(50)));
                 st.Controls.Add(new StackedStorageBar
                 {
-                    Location = new Point(S(20), S(52)),
+                    Location = new Point(S(20), S(74)),
                     Size = new Size(cw - S(40), S(10)),
                     TrackColor = Theme.SURFACE2,
                     Total = total,
                     Parts = new List<(long, Color)> { (outSize, Theme.ACCENT), (vaultSize, Theme.INDIGO), (otherUsed, Theme.LINE_STRONG) }   // 0 B = tanpa potongan
                 });
-                int ly = S(76);
+                int ly = S(98);
                 foreach (var (dot, text, val) in new[]
                 {
                     (Theme.ACCENT, $"Hasil olahan ({outFiles.Count} berkas)", AppStorage.FmtSize(outSize)),
                     (Theme.INDIGO, "Brankas", AppStorage.FmtSize(vaultSize)),
                     (Theme.LINE_STRONG, "Dipakai aplikasi lain", total > 0 ? AppStorage.FmtGb(otherUsed) : "–"),
-                    (Theme.SURFACE3, "Ruang kosong", total > 0 ? $"{AppStorage.FmtGb(free)} dari {AppStorage.FmtGb(total)}" : "–")
+                    (Theme.SURFACE3, "Ruang kosong", total > 0 ? AppStorage.FmtGb(free) : "–")
                 })
                 {
                     var v = RightText(val, Theme.FontBody(9.5f), Theme.MUTED, ly);
@@ -1550,6 +1592,8 @@ namespace DepupOfficeDesktop.Forms
                         AppStorage.Config.AutoRecover ? "Aktif · perubahan yang belum disimpan bisa dipulihkan" : "Nonaktif", ShowRecoverySettings),
                     Row(CardIcon.Folder, Theme.ACCENT_LIGHT, Theme.BLUE_BG, "Buka berkas dari Explorer",
                         SafeIsRegistered() ? "Terdaftar di menu Buka dengan" : "Tambahkan Depup Office ke menu Buka dengan", ShowFileAssociationDialog),
+                    Row(CardIcon.Note, Theme.MUTED, Theme.SURFACE2, "Laporan kesalahan",
+                        AppLog.HasEntries ? "Ada kesalahan tercatat · disimpan di PC ini saja" : "Belum ada kesalahan tercatat", ShowErrorLogDialog),
                 }));
                 col.Height = y;
                 return col;

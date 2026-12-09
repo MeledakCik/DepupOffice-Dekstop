@@ -89,7 +89,7 @@ namespace DepupOfficeDesktop.Core
                         results.Add(new QrResult("QR Code Terdeteksi (Gunakan gambar resolusi penuh untuk dekode byte langsung)", "QR Code"));
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write("Pindai QR dari gambar gagal", ex); }
             return results;
         }
 

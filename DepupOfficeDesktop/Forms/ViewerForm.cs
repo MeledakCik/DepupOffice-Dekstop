@@ -960,7 +960,7 @@ namespace DepupOfficeDesktop.Forms
             else
             {
                 string txt = "";
-                try { txt = File.ReadAllText(_filePath); } catch { }
+                try { txt = File.ReadAllText(_filePath); } catch (Exception ex) { AppLog.Write("Teks berkas tidak bisa dibaca", ex); }
                 var rtb = new RichTextBox
                 {
                     Dock = DockStyle.Fill,
@@ -982,7 +982,7 @@ namespace DepupOfficeDesktop.Forms
             string text = "";
             if (_isPptx)
             {
-                try { text = string.Join("\n\n", PptxRenderer.SlideTexts(_filePath).Select((t, i) => $"Slide {i + 1}:\n{t}")); } catch { }
+                try { text = string.Join("\n\n", PptxRenderer.SlideTexts(_filePath).Select((t, i) => $"Slide {i + 1}:\n{t}")); } catch (Exception ex) { AppLog.Write("Bacakan: teks slide tidak bisa dibaca", ex); }
             }
             else if (_isPdf && _pagedDocument is { } document)
             {
@@ -1069,7 +1069,7 @@ namespace DepupOfficeDesktop.Forms
             }
             else
             {
-                try { text = File.ReadAllText(_filePath); } catch { }
+                try { text = File.ReadAllText(_filePath); } catch (Exception ex) { AppLog.Write("Bacakan: teks berkas tidak bisa dibaca", ex); }
             }
 
             VoiceReaderManager.ShowVoiceReaderDialog(DlgOwner, _fileName, text);

@@ -38,4 +38,30 @@ public partial class MainForm
         d.ShowDialog(this);
         RenderCurrentTab(preserveScroll: true);
     }
+
+    /// <summary>Pengaturan › Sistem › Laporan kesalahan: lihat, lampirkan ke email, atau hapus <see cref="AppLog"/>.</summary>
+    private void ShowErrorLogDialog()
+    {
+        if (!AppLog.HasEntries)
+        {
+            Theme.Toast(this, "Belum ada kesalahan tercatat.");
+            return;
+        }
+        string path = AppLog.FilePath;
+        var info = new FileInfo(path);
+        using var d = new Dlg("Laporan kesalahan", $"{AppStorage.FmtSize(info.Length)} · terakhir {info.LastWriteTime:d MMM yyyy, HH:mm}", 520);
+        d.Label("Kesalahan yang terjadi saat memakai Depup Office dicatat di PC ini supaya bisa dilacak. Laporan ini tidak pernah dikirim otomatis.",
+            false, Theme.TEXT, 0);
+        d.Label("Isinya bisa memuat nama berkas yang gagal diproses. Bila ingin melapor, lampirkan berkas ini ke email “Kirim masukan”.",
+            false, Theme.MUTED, 8);
+        d.Action("Tampilkan di Explorer", true, () => { ShellOpen.Reveal(path); d.Close(); });
+        d.Action("Hapus laporan", false, () =>
+        {
+            if (AppLog.Clear()) { Theme.Toast(this, "Laporan kesalahan dihapus"); d.Close(); }
+            else Msg.Show(d, "Laporan sedang dipakai aplikasi lain. Tutup berkasnya, lalu coba lagi.", "Laporan kesalahan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }, Theme.RED);
+        d.Action("Tutup", false, d.Close, Theme.TEXT);
+        d.ShowDialog(this);
+        RenderCurrentTab(preserveScroll: true);
+    }
 }

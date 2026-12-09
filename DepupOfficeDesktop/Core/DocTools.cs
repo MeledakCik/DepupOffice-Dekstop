@@ -401,7 +401,7 @@ namespace DepupOfficeDesktop.Core
                 foreach (var f in Directory.EnumerateFiles(AppStorage.OutDir, "*.*", SearchOption.AllDirectories))
                     set.Add(f);
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write("Cari isi berkas: folder hasil olahan tidak bisa dibaca", ex); }
             var ok = new[] { ".pdf", ".docx", ".xlsx", ".csv", ".txt", ".pptx" };
             return set.Where(f => ok.Contains(Path.GetExtension(f).ToLowerInvariant()))
                       .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -443,7 +443,7 @@ namespace DepupOfficeDesktop.Core
                     hits.Add(hit);
                     onHit?.Invoke(hit);
                 }
-                catch { }
+                catch (Exception ex) { AppLog.Write("Cari isi berkas: " + Path.GetFileName(f) + " dilewati", ex); }
             }
             return hits;
         }

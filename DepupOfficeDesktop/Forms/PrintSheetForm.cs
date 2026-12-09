@@ -428,7 +428,7 @@ namespace DepupOfficeDesktop.Forms
             {
                 int k = i;
                 Bitmap? b = null;
-                try { b = await Task.Run(() => _src.Render(k, S(300)), token); } catch { }
+                try { b = await Task.Run(() => _src.Render(k, S(300)), token); } catch (OperationCanceledException) { } catch (Exception ex) { AppLog.Write($"Pratinjau cetak halaman {k + 1} gagal", ex); }
                 if (b == null) continue;
                 if (IsDisposed || token.IsCancellationRequested) { b.Dispose(); return; }
                 var pb = _cells[k];

@@ -29,6 +29,7 @@ namespace DepupOfficeDesktop
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) =>
             {
+                AppLog.Write("Galat tak tertangani", e.Exception);
                 string text = $"Terjadi kesalahan dan proses dibatalkan:\n\n{e.Exception.Message}";
                 try { Msg.Show(text, "Depup Office", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
                 catch
@@ -37,8 +38,15 @@ namespace DepupOfficeDesktop
                     try { MessageBox.Show(text, "Depup Office", MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
                 }
             };
+            // galat di utas latar menutup aplikasi (tidak bisa dicegah): setidaknya tercatat untuk dilacak
+            AppDomain.CurrentDomain.UnhandledException += (_, e) => AppLog.Write("Galat fatal", e.ExceptionObject as Exception);
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                AppLog.Write("Tugas latar gagal tanpa ditangani", e.Exception);
+                e.SetObserved();
+            };
             AppStorage.Initialize();
-            Theme.Init();                      // tema terang / gelap (Ikuti Windows bawaan, seperti Android)
+            Theme.Init();                     // tema terang / gelap (Ikuti Windows bawaan, seperti Android)
             ProtectedDoc.CleanupLeftovers();   // salinan terdekripsi yang tertinggal (aplikasi ditutup paksa)
             if (single.IsFirst)
             {

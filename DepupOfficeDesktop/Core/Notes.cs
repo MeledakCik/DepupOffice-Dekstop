@@ -320,7 +320,7 @@ namespace DepupOfficeDesktop.Core
                         foreach (var it in ia.OfType<JsonObject>()) n.Items.Add(new NoteItem(Str(it["x"]), Bool(it["d"])));
                     output.Add(n);
                 }
-                catch { }
+                catch (Exception ex) { AppLog.Write("Satu catatan rusak dilewati saat memuat", ex); }
             }
             return output;
         }
