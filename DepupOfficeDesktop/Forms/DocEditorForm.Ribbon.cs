@@ -29,7 +29,7 @@ namespace DepupOfficeDesktop.Forms
             return b;
         }
 
-        private OfficeButton Icon(string glyph, string tip, Action act, bool menu = false) => Btn(glyph, "", tip, act, OfficeButtonKind.Icon, menu);
+        private OfficeButton IconBtn(string glyph, string tip, Action act, bool menu = false) => Btn(glyph, "", tip, act, OfficeButtonKind.Icon, menu);
 
         private OfficeButton Mark(string key, OfficeButton b) { _marks[key] = b; return b; }
 
@@ -99,35 +99,35 @@ namespace DepupOfficeDesktop.Forms
                         .Stack(Btn("cut", "Potong", "Potong (Ctrl+X)", () => { if (_current is { } b && b.SelectionLength > 0) { TypingSnapshot(); b.Cut(); MarkDirty(); } }),
                                Btn("copy", "Salin", "Salin (Ctrl+C)", () => { if (_current is { } b && b.SelectionLength > 0) b.Copy(); }),
                                Btn("format_clear", "Hapus Format", "Hapus format karakter", () => ApplyChar(_ => CharFmt.EMPTY)));
-                    var color = Icon("font_color", "Warna teks", PickColor, menu: true); color.Swatch = Color.FromArgb(0xC0, 0, 0);
-                    var hl = Icon("highlight", "Warna stabilo", PickHighlight, menu: true); hl.Swatch = Color.FromArgb(0xFF, 0xE6, 0x00);
+                    var color = IconBtn("font_color", "Warna teks", PickColor, menu: true); color.Swatch = Color.FromArgb(0xC0, 0, 0);
+                    var hl = IconBtn("highlight", "Warna stabilo", PickHighlight, menu: true); hl.Swatch = Color.FromArgb(0xFF, 0xE6, 0x00);
                     page.Group("Font").Rows(
-                        new Control[] { _cmbFont, _cmbSize, Icon("font_grow", "Perbesar huruf (Ctrl+])", () => StepFont(1)), Icon("font_shrink", "Perkecil huruf (Ctrl+[)", () => StepFont(-1)), Icon("case", "Ubah huruf besar/kecil", CaseMenu, menu: true) },
+                        new Control[] { _cmbFont, _cmbSize, IconBtn("font_grow", "Perbesar huruf (Ctrl+])", () => StepFont(1)), IconBtn("font_shrink", "Perkecil huruf (Ctrl+[)", () => StepFont(-1)), IconBtn("case", "Ubah huruf besar/kecil", CaseMenu, menu: true) },
                         new Control[]
                         {
-                            Mark("b", Icon("bold", "Tebal (Ctrl+B)", () => ToggleChar(c => c.B == true, (c, v) => c with { B = v }))),
-                            Mark("i", Icon("italic", "Miring (Ctrl+I)", () => ToggleChar(c => c.I == true, (c, v) => c with { I = v }))),
-                            Mark("u", Icon("underline", "Garis bawah (Ctrl+U)", () => ToggleChar(c => c.U == true, (c, v) => c with { U = v }))),
-                            Mark("s", Icon("strike", "Coret", () => ToggleChar(c => c.S == true, (c, v) => c with { S = v }))),
-                            Mark("sub", Icon("subscript", "Subskrip (H₂O)", () => ToggleChar(c => c.Va == 2, (c, v) => c with { Va = v ? 2 : 0 }))),
-                            Mark("sup", Icon("superscript", "Superskrip (x²)", () => ToggleChar(c => c.Va == 1, (c, v) => c with { Va = v ? 1 : 0 }))),
+                            Mark("b", IconBtn("bold", "Tebal (Ctrl+B)", () => ToggleChar(c => c.B == true, (c, v) => c with { B = v }))),
+                            Mark("i", IconBtn("italic", "Miring (Ctrl+I)", () => ToggleChar(c => c.I == true, (c, v) => c with { I = v }))),
+                            Mark("u", IconBtn("underline", "Garis bawah (Ctrl+U)", () => ToggleChar(c => c.U == true, (c, v) => c with { U = v }))),
+                            Mark("s", IconBtn("strike", "Coret", () => ToggleChar(c => c.S == true, (c, v) => c with { S = v }))),
+                            Mark("sub", IconBtn("subscript", "Subskrip (H₂O)", () => ToggleChar(c => c.Va == 2, (c, v) => c with { Va = v ? 2 : 0 }))),
+                            Mark("sup", IconBtn("superscript", "Superskrip (x²)", () => ToggleChar(c => c.Va == 1, (c, v) => c with { Va = v ? 1 : 0 }))),
                             color, hl,
                         });
                     page.Group("Paragraf").Rows(
                         new Control[]
                         {
-                            Mark("bul", Icon("list_bullet", "Daftar poin", () => ToggleList(true))),
-                            Mark("num", Icon("list_number", "Daftar nomor", () => ToggleList(false))),
-                            Icon("indent_dec", "Kurangi indentasi", () => Indent(-1)),
-                            Icon("indent_inc", "Tambah indentasi", () => Indent(1)),
-                            Icon("line_spacing", "Spasi baris & paragraf", LineSpacingMenu, menu: true),
+                            Mark("bul", IconBtn("list_bullet", "Daftar poin", () => ToggleList(true))),
+                            Mark("num", IconBtn("list_number", "Daftar nomor", () => ToggleList(false))),
+                            IconBtn("indent_dec", "Kurangi indentasi", () => Indent(-1)),
+                            IconBtn("indent_inc", "Tambah indentasi", () => Indent(1)),
+                            IconBtn("line_spacing", "Spasi baris & paragraf", LineSpacingMenu, menu: true),
                         },
                         new Control[]
                         {
-                            Mark("a0", Icon("align_left", "Rata kiri (Ctrl+L)", () => ApplyPara(p => p with { Align = 0 }))),
-                            Mark("a1", Icon("align_center", "Rata tengah (Ctrl+E)", () => ApplyPara(p => p with { Align = 1 }))),
-                            Mark("a2", Icon("align_right", "Rata kanan (Ctrl+R)", () => ApplyPara(p => p with { Align = 2 }))),
-                            Mark("a3", Icon("align_justify", "Rata kiri-kanan (Ctrl+J)", () => ApplyPara(p => p with { Align = 3 }))),
+                            Mark("a0", IconBtn("align_left", "Rata kiri (Ctrl+L)", () => ApplyPara(p => p with { Align = 0 }))),
+                            Mark("a1", IconBtn("align_center", "Rata tengah (Ctrl+E)", () => ApplyPara(p => p with { Align = 1 }))),
+                            Mark("a2", IconBtn("align_right", "Rata kanan (Ctrl+R)", () => ApplyPara(p => p with { Align = 2 }))),
+                            Mark("a3", IconBtn("align_justify", "Rata kiri-kanan (Ctrl+J)", () => ApplyPara(p => p with { Align = 3 }))),
                         });
                     page.Group("Gaya").Rows(
                         new Control[] { _cmbStyle },
