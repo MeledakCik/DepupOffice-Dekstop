@@ -19,7 +19,7 @@ namespace DepupOfficeDesktop.Tests;
 /// dibuatkan kotak teks, dan semua navigasi (cari, panah, Enter, Backspace, urungkan, simpan) bekerja di seluruh dokumen.
 /// </summary>
 [Collection(StorageCollection.Name)]
-public sealed class DocEditorLongDocumentTests : IDisposable
+public sealed partial class DocEditorLongDocumentTests : IDisposable
 {
     private readonly TestStorage _t = new();
     public void Dispose() => _t.Dispose();
@@ -111,7 +111,7 @@ public sealed class DocEditorLongDocumentTests : IDisposable
             long ms = sw.ElapsedMilliseconds;
             var vp = f.Viewport;
             Assert.True(BodyParas(f).Count >= 3000);
-            Assert.Equal(f.Doc.Body.Count, vp.BlockCount);
+            Assert.Equal(f.Doc.Body.Count, vp.UnitCount);
             Assert.InRange(vp.LiveCount, 1, 60);
             Assert.InRange(UiRobot.All(f).OfType<RichTextBox>().Count(), 1, 60);
             Assert.True(ms < 10000, $"membuka 3.000 paragraf {ms} ms");
@@ -326,13 +326,14 @@ public sealed class DocEditorLongDocumentTests : IDisposable
             f.Doc.Body.Add(image);
             f.Doc.Body.Add(EPara.Blank(-1, new ParaFmt(), text: "Penutup"));
             vp.Sync();
-            Assert.Equal(f.Doc.Body.Count, vp.BlockCount);
-            Assert.Null(vp.ControlOf(table));
+            var part = Assert.Single(f.PartsOf(table));       // tabel kecil tetap satu kontrol, seperti dulu
+            Assert.Equal(f.Doc.Body.Count, vp.UnitCount);
+            Assert.Null(vp.ControlOf(part));
 
             var box = f.GoToParagraph(cell.Paras[0], 3)!;      // isi tabel di akhir dokumen
             Pump();
             Assert.Same(cell.Paras[0], Current(f).Para);
-            Assert.IsType<TableHost>(vp.ControlOf(table));
+            Assert.IsType<TableHost>(vp.ControlOf(f.PartsOf(table)[0]));
             Assert.True(OnScreen(vp, box));
             var pic = Assert.Single(UiRobot.All(vp.ControlOf(image)!).OfType<PictureBox>());
             using (var shot = new Bitmap(pic.Width, pic.Height)) pic.DrawToBitmap(shot, new Rectangle(Point.Empty, pic.Size));   // gambar tetap bisa digambar
@@ -430,7 +431,7 @@ public sealed class DocEditorLongDocumentTests : IDisposable
             var vp = f.Viewport;
             var paper = vp.PaperBounds;
             int x = paper.Left + paper.Width / 2, y = Math.Min(paper.Bottom, vp.ClientSize.Height) - 10;
-            Assert.Null(vp.BlockAt(y));                        // di bawah paragraf terakhir, masih di kertas
+            Assert.Null(vp.UnitAt(y));                         // di bawah paragraf terakhir, masih di kertas
             const int WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202;
             SendMessage(vp.Handle, WM_LBUTTONDOWN, (IntPtr)1, (IntPtr)((y << 16) | x));
             SendMessage(vp.Handle, WM_LBUTTONUP, IntPtr.Zero, (IntPtr)((y << 16) | x));

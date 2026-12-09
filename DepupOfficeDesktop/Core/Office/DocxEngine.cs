@@ -40,6 +40,7 @@ namespace DepupOfficeDesktop.Core.Office
     public sealed record PageSetup(int W, int H, bool Landscape, int Top, int Right, int Bottom, int Left)
     {
         public int TextWidth => Math.Max(1440, W - Left - Right);
+        public int TextHeight => Math.Max(1440, H - Top - Bottom);
     }
 
     // ------------------------------------------------------------------ model editor
@@ -104,6 +105,8 @@ namespace DepupOfficeDesktop.Core.Office
     /// <summary>Gambar baru yang disisipkan pengguna (satu paragraf rata tengah).</summary>
     public sealed class EImage : EBlock
     {
+        /// <summary>Pecahan lebar teks terkecil: gambar sangat ramping dikecilkan sampai setinggi halaman, bukan dibatasi lebarnya.</summary>
+        public const float MinWidthFrac = 0.02f;
         public readonly byte[] Bytes; public readonly string Ext; public readonly int WPx, HPx; public float WidthFrac;
         public EImage(byte[] bytes, string ext, int wPx, int hPx, float widthFrac = 0.6f) { Bytes = bytes; Ext = ext; WPx = wPx; HPx = hPx; WidthFrac = widthFrac; }
         public override EImage DeepCopy() => new(Bytes, Ext, WPx, HPx, WidthFrac);
@@ -1963,7 +1966,7 @@ namespace DepupOfficeDesktop.Core.Office
             var file = "depup_img_" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + "_" + _imgN + "." + ext;
             _parts.Media.Add(new PartWriter.MediaItem(rId, file, ext, img.Bytes));
             long textW = (long)(_doc.Page?.TextWidth ?? 9026) * 635;
-            long cx = (long)(textW * Math.Clamp(img.WidthFrac, 0.1f, 1f));
+            long cx = (long)(textW * Math.Clamp(img.WidthFrac, EImage.MinWidthFrac, 1f));
             long cy = (long)(cx * (double)img.HPx / Math.Max(1, img.WPx));
             int id = 30000 + _imgN;
             return "<" + _p.Wq("p") + "><" + _p.Wq("pPr") + "><" + _p.Wq("jc") + " " + Fmt.Q(_w, "val") + "=\"center\"/></" + _p.Wq("pPr") + "><" + _p.Wq("r") + "><" + _p.Wq("drawing") + ">" +

@@ -4,32 +4,32 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using DepupOfficeDesktop.Core;
-using DepupOfficeDesktop.Core.Office;
 
 namespace DepupOfficeDesktop.Forms
 {
     /// <summary>
-    /// Kertas Editor Word yang tetap ringan untuk dokumen ratusan halaman. Hanya blok (paragraf, tabel, gambar, pemisah) di
-    /// sekitar layar yang dibuatkan kontrol; blok lain cukup diingat tingginya. Posisi gulir disimpan sendiri sebagai angka,
-    /// sehingga kontrol tidak pernah diletakkan di koordinat besar. Windows memotong posisi jendela di 32.767 piksel: editor
-    /// lama yang menaruh semua paragraf di satu panel tinggi menumpuk isi setelah ±300 paragraf, akhir dokumen tak terjangkau,
-    /// dan dokumen ±5.000 paragraf gagal dibuka karena handle jendela habis.
+    /// Kertas Editor Word yang tetap ringan untuk dokumen ratusan halaman. Isi kertas adalah deretan satuan tampilan
+    /// (paragraf, gambar, pemisah halaman, atau sekelompok baris tabel); hanya satuan di sekitar layar yang dibuatkan kontrol,
+    /// yang lain cukup diingat tingginya. Posisi gulir disimpan sendiri sebagai angka, sehingga kontrol tidak pernah
+    /// diletakkan di koordinat besar. Windows memotong posisi jendela di 32.767 piksel: editor lama yang menaruh semua
+    /// paragraf di satu panel tinggi menumpuk isi setelah ±300 paragraf, akhir dokumen tak terjangkau, dan dokumen ±5.000
+    /// paragraf gagal dibuka karena handle jendela habis.
     /// </summary>
     internal sealed class DocViewport : Control
     {
         private sealed class Slot
         {
-            public readonly EBlock Block;
+            public readonly object Unit;
             public int Y, H;
             public Control? Ctl;
-            public Slot(EBlock block, int h) { Block = block; H = Math.Max(1, h); }
+            public Slot(object unit, int h) { Unit = unit; H = Math.Max(1, h); }
         }
 
-        private readonly Func<IList<EBlock>> _body;
-        private readonly Func<EBlock, Control> _make;
-        private readonly Func<EBlock, int> _estimate;
+        private readonly Func<IReadOnlyList<object>> _units;
+        private readonly Func<object, Control> _make;
+        private readonly Func<object, int> _estimate;
         private List<Slot> _slots = new();
-        private Dictionary<EBlock, Slot> _map = new(ReferenceEqualityComparer.Instance);
+        private Dictionary<object, Slot> _map = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<Control, Slot> _live = new();
         private int _scrollX, _scrollY, _shownX, _shownY, _wheelRest;
         private int _paperW, _paperMinH, _padL, _padT, _padB;
@@ -43,9 +43,12 @@ namespace DepupOfficeDesktop.Forms
         /// <summary>Klik kiri di kertas atau kanvas yang tidak mengenai kontrol blok (titik dalam koordinat kontrol ini).</summary>
         public event Action<Point>? EmptyClick;
 
-        public DocViewport(Func<IList<EBlock>> body, Func<EBlock, Control> make, Func<EBlock, int> estimate)
+        /// <param name="units">Satuan tampilan urut dokumen; dibandingkan per referensi, jadi satuan yang sama harus objek yang sama.</param>
+        /// <param name="make">Buat kontrol satuan.</param>
+        /// <param name="estimate">Perkiraan tinggi satuan yang belum dibuatkan kontrol (dikoreksi begitu tampil).</param>
+        public DocViewport(Func<IReadOnlyList<object>> units, Func<object, Control> make, Func<object, int> estimate)
         {
-            _body = body; _make = make; _estimate = estimate;
+            _units = units; _make = make; _estimate = estimate;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             SetStyle(ControlStyles.Selectable, false);   // klik di kanvas tidak mengambil kursor dari paragraf
             TabStop = false;
@@ -77,9 +80,10 @@ namespace DepupOfficeDesktop.Forms
         private int MaxScrollX => Math.Max(0, ContentWidth - ViewW);
         /// <summary>Kertas dalam koordinat kontrol ini (bisa jauh lebih tinggi dari layar).</summary>
         public Rectangle PaperBounds => new(PaperLeftUnscrolled - _scrollX, Gap - _scrollY, _paperW, PaperH);
-        /// <summary>Jumlah blok yang sedang punya kontrol.</summary>
+        /// <summary>Jumlah satuan yang sedang punya kontrol.</summary>
         public int LiveCount => _live.Count;
-        public int BlockCount => _slots.Count;
+        /// <summary>Jumlah satuan tampilan di kertas.</summary>
+        public int UnitCount => _slots.Count;
 
         /// <summary>Ukuran kertas dan margin dalam piksel layar (sudah termasuk zoom). Dilanjutkan dengan <see cref="Reset"/>.</summary>
         public void SetPaper(int width, int minHeight, int padLeft, int padTop, int padBottom)
@@ -118,22 +122,22 @@ namespace DepupOfficeDesktop.Forms
         public void Reset(float scale = 1f)
         {
             foreach (var s in _slots) if (s.Ctl != null) Drop(s);
-            var body = _body();
+            var units = _units();
             var old = _slots;
             var oldMap = _map;
-            bool sameShape = scale > 0 && old.Count == body.Count;
-            for (int i = 0; sameShape && i < body.Count; i++) sameShape = old[i].Block.GetType() == body[i].GetType();
-            _slots = new List<Slot>(body.Count);
-            _map = new Dictionary<EBlock, Slot>(ReferenceEqualityComparer.Instance);
-            for (int i = 0; i < body.Count; i++)
+            bool sameShape = scale > 0 && old.Count == units.Count;
+            for (int i = 0; sameShape && i < units.Count; i++) sameShape = old[i].Unit.GetType() == units[i].GetType();
+            _slots = new List<Slot>(units.Count);
+            _map = new Dictionary<object, Slot>(ReferenceEqualityComparer.Instance);
+            for (int i = 0; i < units.Count; i++)
             {
-                var b = body[i];
-                int h = scale > 0 && oldMap.TryGetValue(b, out var prev) ? (int)Math.Round(prev.H * scale)
+                var u = units[i];
+                int h = scale > 0 && oldMap.TryGetValue(u, out var prev) ? (int)Math.Round(prev.H * scale)
                     : sameShape ? (int)Math.Round(old[i].H * scale)
-                    : _estimate(b);
-                var s = new Slot(b, h);
+                    : _estimate(u);
+                var s = new Slot(u, h);
                 _slots.Add(s);
-                _map.TryAdd(b, s);
+                _map.TryAdd(u, s);
             }
             _yDirty = true;
             if (scale > 0 && Math.Abs(scale - 1f) > 0.0001f)
@@ -145,17 +149,17 @@ namespace DepupOfficeDesktop.Forms
             Sync();
         }
 
-        /// <summary>Kontrol blok ini dibuat ulang (isinya berubah di model, mis. baris tabel ditambah).</summary>
-        public void Rebuild(EBlock b)
+        /// <summary>Kontrol satuan ini dibuat ulang (isinya berubah di model).</summary>
+        public void Rebuild(object unit)
         {
-            if (_map.TryGetValue(b, out var s) && s.Ctl != null) Drop(s);
+            if (_map.TryGetValue(unit, out var s) && s.Ctl != null) Drop(s);
             Sync();
         }
 
-        /// <summary>Kontrol blok ini bila sedang dibuat; null = belum (jauh dari layar).</summary>
-        public Control? ControlOf(EBlock b) => _map.TryGetValue(b, out var s) ? s.Ctl : null;
+        /// <summary>Kontrol satuan ini bila sedang dibuat; null = belum (jauh dari layar).</summary>
+        public Control? ControlOf(object unit) => _map.TryGetValue(unit, out var s) ? s.Ctl : null;
 
-        /// <summary>Kontrol blok yang sedang dibuat, urut dokumen (salinan: aman dipakai walau isinya berubah).</summary>
+        /// <summary>Kontrol satuan yang sedang dibuat, urut dokumen (salinan: aman dipakai walau isinya berubah).</summary>
         public List<Control> LiveControls()
         {
             var list = new List<Control>(_live.Count);
@@ -163,11 +167,11 @@ namespace DepupOfficeDesktop.Forms
             return list;
         }
 
-        /// <summary>Pastikan blok punya kontrol: digulir ke dekatnya bila jauh dari layar.</summary>
-        public Control? Ensure(EBlock b)
+        /// <summary>Pastikan satuan punya kontrol: digulir ke dekatnya bila jauh dari layar.</summary>
+        public Control? Ensure(object unit)
         {
             Sync();
-            if (!_map.TryGetValue(b, out var s)) return null;
+            if (!_map.TryGetValue(unit, out var s)) return null;
             if (s.Ctl != null) return s.Ctl;
             if (IsHandleCreated && ViewH > 0)
             {
@@ -180,13 +184,13 @@ namespace DepupOfficeDesktop.Forms
             return s.Ctl;
         }
 
-        /// <summary>Blok di ketinggian <paramref name="viewY"/> (koordinat kontrol ini); null = di atas blok pertama atau di bawah blok terakhir.</summary>
-        public EBlock? BlockAt(int viewY)
+        /// <summary>Satuan di ketinggian <paramref name="viewY"/> (koordinat kontrol ini); null = di atas satuan pertama atau di bawah yang terakhir.</summary>
+        public object? UnitAt(int viewY)
         {
             int y = viewY + _scrollY - BodyTop;
             if (y < 0) return null;
             int i = IndexAt(y);
-            return i < _slots.Count ? _slots[i].Block : null;
+            return i < _slots.Count ? _slots[i].Unit : null;
         }
 
         /// <summary>
@@ -221,30 +225,30 @@ namespace DepupOfficeDesktop.Forms
             }
         }
 
-        /// <summary>Daftar blok mengikuti <c>Body</c> (dibandingkan per referensi); blok yang terlihat paling atas tetap di tempatnya.</summary>
+        /// <summary>Daftar satuan mengikuti model (dibandingkan per referensi); satuan yang terlihat paling atas tetap di tempatnya.</summary>
         private void Reconcile()
         {
-            var body = _body();
-            if (body.Count == _slots.Count)
+            var units = _units();
+            if (units.Count == _slots.Count)
             {
                 int i = 0;
-                while (i < body.Count && ReferenceEquals(body[i], _slots[i].Block)) i++;
-                if (i == body.Count) return;
+                while (i < units.Count && ReferenceEquals(units[i], _slots[i].Unit)) i++;
+                if (i == units.Count) return;
             }
             EnsureY();
             int ai = IndexAt(_scrollY - BodyTop);
             var anchor = ai < _slots.Count ? _slots[ai] : null;
             int anchorY = anchor?.Y ?? 0;
 
-            var list = new List<Slot>(body.Count);
-            var map = new Dictionary<EBlock, Slot>(ReferenceEqualityComparer.Instance);
+            var list = new List<Slot>(units.Count);
+            var map = new Dictionary<object, Slot>(ReferenceEqualityComparer.Instance);
             var used = new HashSet<Slot>();
-            foreach (var b in body)
+            foreach (var u in units)
             {
-                var s = _map.TryGetValue(b, out var old) && used.Add(old) ? old : new Slot(b, _estimate(b));
+                var s = _map.TryGetValue(u, out var old) && used.Add(old) ? old : new Slot(u, _estimate(u));
                 used.Add(s);
                 list.Add(s);
-                map.TryAdd(b, s);
+                map.TryAdd(u, s);
             }
             foreach (var s in _slots) if (!used.Contains(s)) Drop(s);
             _slots = list; _map = map; _yDirty = true;
@@ -298,12 +302,12 @@ namespace DepupOfficeDesktop.Forms
 
         private void Make(Slot s)
         {
-            var c = _make(s.Block);
+            var c = _make(s.Unit);
             s.Ctl = c;
             _live[c] = s;
             c.Location = new Point(-Math.Min(c.Width, 30000) - Theme.S(64), -Math.Min(c.Height, 30000) - Theme.S(64));
             c.SizeChanged += OnBlockSize;
-            Controls.Add(c);
+            Controls.Add(c);   // dibuat di luar layar (diparkir): kotak di dalamnya menyesuaikan tinggi tanpa digambar ulang
             Measure(c);   // handle dibuat saat ditambahkan: tingginya sudah sebenarnya
         }
 
@@ -431,10 +435,10 @@ namespace DepupOfficeDesktop.Forms
             ScrollTo(x, y);
         }
 
-        /// <summary>Gulir agar blok terlihat (seluruhnya bila muat).</summary>
-        public void RevealBlock(EBlock b)
+        /// <summary>Gulir agar satuan terlihat (seluruhnya bila muat).</summary>
+        public void RevealUnit(object unit)
         {
-            if (Ensure(b) is { } c) Reveal(c, new Rectangle(0, 0, 1, c.Height), Theme.S(12));
+            if (Ensure(unit) is { } c) Reveal(c, new Rectangle(0, 0, 1, c.Height), Theme.S(12));
         }
 
         private void UpdateScrollBars()
