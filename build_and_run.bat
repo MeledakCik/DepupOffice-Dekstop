@@ -1,8 +1,8 @@
 @echo off
-title Depup Office Desktop v2.2.0 - Build and Run
+title Depup Office Desktop - Build and Run
 echo ========================================================
-echo   Depup Office Desktop v2.2.0 (Microsoft Visual Studio)
-echo   100%% Offline Desktop Office, PDF, Scanner ^& Vault
+echo   Depup Office Desktop
+echo   Office, PDF, pindai ^& Brankas - berkas diproses di PC ini
 echo ========================================================
 echo.
 where dotnet >nul 2>nul
