@@ -96,14 +96,26 @@ namespace DepupOfficeDesktop.Forms
                 ? h.Bounds
                 : Screen.FromPoint(Cursor.Position).WorkingArea;
             var work = Screen.FromRectangle(anchor).WorkingArea;
-            int width = Math.Min(editor.Width, work.Width), height = Math.Min(editor.Height, work.Height);
             int others;
             lock (Slots) others = Slots.Count(s => Alive(s) && !ReferenceEquals(s.Editor, editor));
-            int step = Theme.S(26) * (others % 6);
-            int x = anchor.Left + (anchor.Width - width) / 2 + step;
-            int y = anchor.Top + (anchor.Height - height) / 2 + step;
             editor.StartPosition = FormStartPosition.Manual;
-            editor.Bounds = new Rectangle(Math.Clamp(x, work.Left, work.Right - width), Math.Clamp(y, work.Top, work.Bottom - height), width, height);
+            editor.Bounds = Placement(anchor, work, editor.Size, editor.MinimumSize, Theme.S(26) * (others % 6));
+        }
+
+        /// <summary>
+        /// Letak editor: di tengah <paramref name="anchor"/> dan di dalam <paramref name="work"/>, lalu bergeser
+        /// <paramref name="step"/> ke kanan bawah agar judul editor sebelumnya tetap terlihat. Bila tak ada ruang untuk bergeser
+        /// (editor selebar atau setinggi layar, atau jendela asal di pojok kanan bawah), editornya dikecilkan sebanyak
+        /// geserannya, tetapi tidak lebih kecil dari ukuran minimumnya.
+        /// </summary>
+        internal static Rectangle Placement(Rectangle anchor, Rectangle work, Size size, Size min, int step)
+        {
+            int width = Math.Min(size.Width, work.Width), height = Math.Min(size.Height, work.Height);
+            int x = Math.Clamp(anchor.Left + (anchor.Width - width) / 2, work.Left, work.Right - width) + step;
+            int y = Math.Clamp(anchor.Top + (anchor.Height - height) / 2, work.Top, work.Bottom - height) + step;
+            width = Math.Max(Math.Min(width, work.Right - x), Math.Min(min.Width, work.Width));
+            height = Math.Max(Math.Min(height, work.Bottom - y), Math.Min(min.Height, work.Height));
+            return new Rectangle(Math.Min(x, work.Right - width), Math.Min(y, work.Bottom - height), width, height);
         }
 
         /// <summary>Editor yang sedang menyunting berkas <paramref name="path"/>; null = tidak ada.</summary>

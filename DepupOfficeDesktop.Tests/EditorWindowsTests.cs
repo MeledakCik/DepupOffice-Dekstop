@@ -113,6 +113,38 @@ public sealed class EditorWindowsTests : IDisposable
     });
 
     [Fact]
+    public void EditorsCascadeEvenWhenTheyAreAsLargeAsTheScreen()
+    {
+        var size = new Size(1180, 820);
+        var min = new Size(820, 560);
+
+        // layar kecil (runner CI 1024×768, laptop 1366×768): editor pertama memenuhi layar, editor kedua tetap bergeser
+        // ke kanan bawah dan muat di layar, jadi judul editor pertama tetap terlihat
+        var small = new Rectangle(0, 0, 1024, 768);
+        Assert.Equal(small, EditorWindows.Placement(small, small, size, min, 0));
+        var second = EditorWindows.Placement(small, small, size, min, 26);
+        Assert.Equal(new Point(26, 26), second.Location);
+        Assert.True(small.Contains(second), $"keluar layar: {second}");
+
+        // ruang cukup: di tengah jendela asal dengan ukuran aslinya, bergeser ke kanan bawah
+        var work = new Rectangle(0, 0, 1920, 1040);
+        var host = new Rectangle(360, 140, 1200, 760);
+        Assert.Equal(new Rectangle(370, 110, 1180, 820), EditorWindows.Placement(host, work, size, min, 0));
+        Assert.Equal(new Rectangle(396, 136, 1180, 820), EditorWindows.Placement(host, work, size, min, 26));
+
+        // jendela asal di pojok kanan bawah: editor pertama menempel di tepi layar, editor kedua tetap bergeser dan
+        // dikecilkan sebanyak geserannya
+        var corner = new Rectangle(1500, 700, 420, 340);
+        Assert.Equal(new Rectangle(740, 220, 1180, 820), EditorWindows.Placement(corner, work, size, min, 0));
+        Assert.Equal(new Rectangle(766, 246, 1154, 794), EditorWindows.Placement(corner, work, size, min, 26));
+
+        // layar yang lebih kecil dari ukuran minimum editor: tetap di dalam layar
+        var tiny = new Rectangle(0, 0, 800, 600);
+        var last = EditorWindows.Placement(tiny, tiny, size, min, 130);
+        Assert.True(tiny.Contains(last), $"keluar layar: {last}");
+    }
+
+    [Fact]
     public void ClosingTheMainWindowClosesEditorsFirstAndCancelKeepsEverythingOpen() => RunUi(async () =>
     {
         string docx = _t.Docx("laporan.docx", "Isi awal");
