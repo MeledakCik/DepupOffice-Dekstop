@@ -13,7 +13,8 @@ namespace DepupOfficeDesktop.Tests;
 /// gambar yang jauh lebih tinggi dari halaman. Dulu tabel 1.000 baris tidak pernah selesai dibuka (satu kontrol berisi 5.000
 /// kotak teks), dan blok setinggi itu melewati batas koordinat jendela sehingga yang tergambar adalah isi yang salah. Sekarang
 /// tabel dipecah menjadi bagian beberapa baris (baris yang sangat tinggi dipotong per kelompok paragraf), paragraf raksasa
-/// menjadi area teks dengan bilah gulir sendiri, dan gambar paling tinggi setinggi area teks halaman.
+/// menjadi kotak setinggi layar yang isinya ikut gulir dokumen (di sel tabel: area teks dengan bilah gulir sendiri), dan
+/// gambar paling tinggi setinggi area teks halaman.
 /// </summary>
 public sealed partial class DocEditorLongDocumentTests
 {
@@ -186,8 +187,12 @@ public sealed partial class DocEditorLongDocumentTests
         });
     }
 
+    /// <summary>Posisi huruf ke-<paramref name="index"/> kotak ini di area kertas (koordinat layar dokumen).</summary>
+    private static int CharY(DocViewport vp, ParaBox box, int index) =>
+        vp.PointToClient(box.PointToScreen(box.GetPositionFromCharIndex(index))).Y;
+
     [Fact]
-    public void AParagraphThousandsOfLinesLongBecomesAScrollingTextArea()
+    public void AParagraphThousandsOfLinesLongScrollsWithTheDocument()
     {
         string text = string.Join("\n", Enumerable.Range(1, 2500).Select(i => $"Baris {i} dari satu paragraf yang sangat panjang."));
         string path = BlockDocx("paragraf-raksasa.docx", doc => doc.Body.Add(P(text)));
@@ -198,15 +203,63 @@ public sealed partial class DocEditorLongDocumentTests
             var giant = BodyParas(f).Single(p => p.Text.StartsWith("Baris 1 "));
             var box = f.GoToParagraph(giant, int.MaxValue)!;
             Pump(300);
-            Assert.Equal(f.TextAreaHeight, box.Height);            // setinggi layar, bukan 60.000 piksel
-            Assert.True(box.Height <= vp.ClientSize.Height);
+
+            // kotaknya setinggi layar (ditambah sedikit di atas dan bawah), bukan 60.000 piksel, dan tanpa bilah gulir sendiri
+            Assert.True(box.Windowed);
+            Assert.Equal(f.WindowedBoxHeight, box.Height);
+            Assert.Equal(RichTextBoxScrollBars.None, box.ScrollBars);
+            // seluruh tinggi paragraf ada di kertas: bilah gulir dokumen yang menjangkaunya, seperti di Word
+            Assert.True(vp.ContentHeight > box.ContentHeight, $"tinggi isi {vp.ContentHeight}, paragraf {box.ContentHeight}");
+            Assert.True(OnScreen(vp, box));
+            int end = Math.Max(0, box.TextLength - 1);
+            Assert.InRange(CharY(vp, box, end), 0, vp.ClientSize.Height);   // akhir paragraf terlihat di layar
+            AssertLaidOut(vp);
+
+            // menggulir dokumen menggeser isi paragraf sejauh gulirannya: baris yang sama tetap di tempatnya di dokumen
+            int scroll = vp.ScrollY, before = CharY(vp, box, end);
+            vp.ScrollBy(0, -DepupOfficeDesktop.Core.Theme.S(240));
+            Pump();
+            int moved = scroll - vp.ScrollY;
+            Assert.True(moved > 0, "dokumen tidak tergulir");
+            Assert.InRange(CharY(vp, box, end) - before, moved - 2, moved + 2);
+            Assert.True(OnScreen(vp, box));
+            AssertLaidOut(vp);
+
+            // mengetik di akhir paragraf: dokumen kembali ke kursor dan teksnya tersimpan di model
+            f.GoToParagraph(giant, int.MaxValue);
+            Pump();
+            box.SelectedText = " Tamat.";
+            Assert.EndsWith("sangat panjang. Tamat.", giant.Text);
+            Assert.InRange(CharY(vp, box, Math.Max(0, box.TextLength - 1)), 0, vp.ClientSize.Height);
+            AssertLaidOut(vp);
+            Close(f);
+        });
+    }
+
+    [Fact]
+    public void AParagraphThousandsOfLinesLongInATableCellGetsItsOwnScrollBar()
+    {
+        string text = string.Join("\n", Enumerable.Range(1, 2500).Select(i => $"Baris {i} di dalam satu sel tabel."));
+        string path = BlockDocx("sel-raksasa.docx", doc =>
+            doc.Body.Add(new ETable(-1, new List<ERow> { new(-1, new List<ECell> { new(-1, new List<EPara> { P(text) }) }) }, new List<int> { 9000 }, simple: true)));
+        Sta(() =>
+        {
+            var f = Open(path);
+            var vp = f.Viewport;
+            var para = f.Doc.Body.OfType<ETable>().Single().Rows[0].Cells[0].Paras[0];
+            var box = f.GoToParagraph(para, int.MaxValue)!;
+            Pump(300);
+
+            // di sel tabel isi sepanjang itu menjadi area teks setinggi layar dengan bilah gulir sendiri
+            Assert.False(box.Windowed);
+            Assert.Equal(f.TextAreaHeight, box.Height);
             Assert.Equal(RichTextBoxScrollBars.Vertical, box.ScrollBars);
             Assert.True(vp.ContentHeight < 10000, $"tinggi isi {vp.ContentHeight}");
             Assert.True(OnScreen(vp, box));
             var caret = box.GetPositionFromCharIndex(Math.Max(0, box.TextLength - 1));
-            Assert.InRange(caret.Y, 0, box.ClientSize.Height);   // akhir paragraf terlihat di dalam area teksnya
+            Assert.InRange(caret.Y, 0, box.ClientSize.Height);   // akhir isi terlihat di dalam area teksnya
             box.SelectedText = " Tamat.";
-            Assert.EndsWith("sangat panjang. Tamat.", giant.Text);
+            Assert.EndsWith("satu sel tabel. Tamat.", para.Text);
             AssertLaidOut(vp);
             Close(f);
         });

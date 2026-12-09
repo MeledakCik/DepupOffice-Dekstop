@@ -8,6 +8,21 @@ using DepupOfficeDesktop.Core;
 namespace DepupOfficeDesktop.Forms
 {
     /// <summary>
+    /// Kontrol satuan yang isinya jauh lebih tinggi dari layar (paragraf ribuan baris). Satuannya di kertas setinggi isi,
+    /// tetapi kontrolnya hanya sedikit lebih tinggi dari layar: diletakkan di bagian isi yang sedang terlihat lalu isinya
+    /// digeser ke sana, sehingga isi ikut gulir dokumen seperti di Word tanpa kontrol yang melewati batas koordinat jendela.
+    /// </summary>
+    internal interface IWindowedBlock
+    {
+        /// <summary>Tinggi isi seluruhnya (tanpa margin kontrol); 0 = kontrol biasa yang setinggi isinya.</summary>
+        int WindowedHeight { get; }
+        /// <summary>Posisi isi yang sedang tampil di tepi atas kontrol (piksel dari atas isi).</summary>
+        int ShownOffset { get; }
+        /// <summary>Tampilkan isi mulai <paramref name="offset"/> piksel dari atasnya di tepi atas kontrol; kembalikan posisi yang benar-benar tampil.</summary>
+        int ShowFrom(int offset);
+    }
+
+    /// <summary>
     /// Kertas Editor Word yang tetap ringan untuk dokumen ratusan halaman. Isi kertas adalah deretan satuan tampilan
     /// (paragraf, gambar, pemisah halaman, atau sekelompok baris tabel); hanya satuan di sekitar layar yang dibuatkan kontrol,
     /// yang lain cukup diingat tingginya. Posisi gulir disimpan sendiri sebagai angka, sehingga kontrol tidak pernah
@@ -66,6 +81,8 @@ namespace DepupOfficeDesktop.Forms
 
         // ================================================================ geometri (koordinat konten: 0 = tepi atas kanvas)
         private static int Gap => Theme.S(20);
+        /// <summary>Kontrol berjendela (<see cref="IWindowedBlock"/>) mulai sejauh ini di atas tepi atas layar dan berakhir sejauh ini di bawahnya.</summary>
+        public static int WindowSlack => Theme.S(48);
         private int ViewW => Math.Max(0, ClientSize.Width);
         private int ViewH => Math.Max(0, ClientSize.Height);
         private int BodyH { get { EnsureY(); return _slots.Count == 0 ? 0 : _slots[^1].Y + _slots[^1].H; } }
@@ -328,10 +345,13 @@ namespace DepupOfficeDesktop.Forms
             if (sender is Control c) Measure(c);
         }
 
+        /// <summary>Tinggi isi kontrol berjendela berubah walau kontrolnya tetap setinggi layar (mengetik di paragraf raksasa).</summary>
+        public void Remeasure(Control c) => Measure(c);
+
         private void Measure(Control c)
         {
             if (!IsHandleCreated || !_live.TryGetValue(c, out var s)) return;   // sebelum tampil tinggi kontrol belum benar
-            int h = Math.Max(1, c.Height + c.Margin.Vertical);
+            int h = Math.Max(1, (c is IWindowedBlock { WindowedHeight: > 0 } wb ? wb.WindowedHeight : c.Height) + c.Margin.Vertical);
             if (h == s.H) return;
             EnsureY();
             // blok yang seluruhnya di atas layar berubah tinggi: geser posisi gulir agar yang sedang dibaca tidak ikut bergeser
@@ -372,6 +392,13 @@ namespace DepupOfficeDesktop.Forms
             {
                 int x = x0 + c.Margin.Left;
                 int y = y0 + s.Y + c.Margin.Top;
+                if (c is IWindowedBlock wb && wb.WindowedHeight > 0)
+                {
+                    // isi setinggi ribuan baris: kontrol setinggi layar diletakkan di bagian yang terlihat (mulai sedikit di atas
+                    // tepi atas layar), lalu isinya digeser ke bagian itu
+                    int want = Math.Clamp(-y - WindowSlack, 0, Math.Max(0, wb.WindowedHeight - c.Height));
+                    y += wb.ShowFrom(want);
+                }
                 if (y > viewH + far || y + c.Height < -far) y = -Math.Min(c.Height, 30000) - Theme.S(64);
                 if (c.Left != x || c.Top != y) c.Location = new Point(x, y);
             }
@@ -397,6 +424,17 @@ namespace DepupOfficeDesktop.Forms
 
         public void ScrollBy(int dx, int dy) => ScrollTo(_scrollX + dx, _scrollY + dy);
 
+        /// <summary>
+        /// Kontrol berjendela menggulir isinya sendiri sejauh <paramref name="delta"/> (kursor melewati tepi jendelanya, seret
+        /// untuk memilih): dokumen ikut digulir sebanyak itu, jadi isi yang sudah digeser tetap di tempatnya di layar.
+        /// </summary>
+        public void FollowInner(Control c, int delta)
+        {
+            if (delta == 0 || !_live.ContainsKey(c)) return;
+            ScrollTo(_scrollX, _scrollY + delta);
+            Position();   // di tepi dokumen gulirannya tertahan: isi kontrol diselaraskan lagi dengan letaknya
+        }
+
         /// <summary>Roda mouse: <paramref name="delta"/> positif = menjauh dari pengguna (naik / ke kiri).</summary>
         public void Wheel(int delta, bool horizontal)
         {
@@ -420,6 +458,8 @@ namespace DepupOfficeDesktop.Forms
             EnsureY();
             // posisi di dalam kontrol blok tetap benar walau bloknya sedang diparkir
             var p = ReferenceEquals(inner, c) ? r.Location : c.PointToClient(inner.PointToScreen(r.Location));
+            // kontrol berjendela: titik di dalamnya berada sejauh isi yang sedang tampil di bawah tepi atas satuannya
+            if (c is IWindowedBlock wb && wb.WindowedHeight > 0) p.Y += wb.ShownOffset;
             int top = BodyTop + s.Y + c.Margin.Top + p.Y, bottom = top + r.Height;
             int left = PaperLeftUnscrolled + _padL + c.Margin.Left + p.X, right = left + r.Width;
             int y = _scrollY, x = _scrollX;
