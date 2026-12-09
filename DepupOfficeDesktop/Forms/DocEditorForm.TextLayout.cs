@@ -141,12 +141,14 @@ namespace DepupOfficeDesktop.Forms
             string? lineRule = eff.LineRule;
             int line = eff.Line ?? 240;
             int rulePx = Px(line);
-            double multiple = Math.Max(1, Math.Round(line / 240.0 * 20)) / 20.0;   // sama dengan PARAFORMAT2 di ApplyParaFormat
+            // spasi kelipatan dalam 1/20 baris, sama dengan dyLineSpacing PARAFORMAT2 di ParaBox.ApplyParaFormat
+            int twentieths = (int)Math.Max(1, Math.Round(line / 240.0 * 20));
             int LineHeight(int natural) => lineRule switch
             {
                 "exact" => Math.Max(1, rulePx),
                 "atLeast" => Math.Max(natural, rulePx),
-                _ => (int)Math.Round(natural * multiple),
+                // dibulatkan seperti RichEdit: tepat setengah piksel ke atas (spasi 1,5 dengan tinggi alami 15 = 23, bukan 22)
+                _ => (natural * twentieths + 10) / 20,
             };
 
             string t = p.Text;
