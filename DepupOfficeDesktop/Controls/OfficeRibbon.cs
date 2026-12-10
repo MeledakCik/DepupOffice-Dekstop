@@ -198,6 +198,17 @@ namespace DepupOfficeDesktop.Controls
     /// </summary>
     public static class OfficeGlyphs
     {
+        /// <summary>Glif pita sebagai gambar (ikon menu).</summary>
+        public static Bitmap Render(string name, int size, Color ink, Color accent)
+        {
+            var bmp = new Bitmap(Math.Max(1, size), Math.Max(1, size), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(bmp);
+            g.Clear(Color.Transparent);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Draw(g, name, new RectangleF(1, 1, size - 2, size - 2), ink, accent);
+            return bmp;
+        }
+
         public static void Draw(Graphics g, string? name, RectangleF box, Color ink, Color accent, FontStyle letterStyle = FontStyle.Bold, bool enabled = true)
         {
             if (string.IsNullOrEmpty(name) || box.Width <= 0 || box.Height <= 0) return;
@@ -383,6 +394,61 @@ namespace DepupOfficeDesktop.Controls
                     g.FillRectangle(accBr, R(0.36f, 0.36f, 0.52f, 0.52f));
                     using (var sb = new SolidBrush(Theme.SURFACE)) g.FillRectangle(sb, R(0.1f, 0.1f, 0.52f, 0.52f));
                     g.DrawRectangle(pen, R(0.1f, 0.1f, 0.52f, 0.52f).X, R(0.1f, 0.1f, 0.52f, 0.52f).Y, s * 0.52f, s * 0.52f);
+                    return;
+                case "sort_asc":
+                case "sort_desc":
+                    {
+                        // A di atas Z (naik) atau Z di atas A (turun), panah aksen ke bawah, seperti tombol urut Excel
+                        bool asc = name == "sort_asc";
+                        using var f = new Font("Segoe UI", Math.Max(5f, s * 0.4f), FontStyle.Bold, GraphicsUnit.Pixel);
+                        var hint = g.TextRenderingHint;
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                        g.DrawString(asc ? "A" : "Z", f, inkBr, P(0.06f, -0.02f), StringFormat.GenericTypographic);
+                        g.DrawString(asc ? "Z" : "A", f, inkBr, P(0.06f, 0.5f), StringFormat.GenericTypographic);
+                        g.TextRenderingHint = hint;
+                        L(accPen, 0.74f, 0.12f, 0.74f, 0.86f); L(accPen, 0.74f, 0.86f, 0.6f, 0.72f); L(accPen, 0.74f, 0.86f, 0.88f, 0.72f);
+                        return;
+                    }
+                case "filter":
+                    g.DrawPolygon(accPen, new[] { P(0.12f, 0.16f), P(0.88f, 0.16f), P(0.58f, 0.52f), P(0.58f, 0.86f), P(0.42f, 0.76f), P(0.42f, 0.52f) });
+                    return;
+                case "chevron_down":
+                    L(pen, 0.22f, 0.38f, 0.5f, 0.66f); L(pen, 0.5f, 0.66f, 0.78f, 0.38f);
+                    return;
+                case "freeze":
+                    {
+                        // kisi dengan baris atas & kolom kiri beku (garis aksen tebal di batasnya)
+                        var rr = R(0.1f, 0.1f, 0.8f, 0.8f);
+                        g.DrawRectangle(pen, rr.X, rr.Y, rr.Width, rr.Height);
+                        L(pen, 0.1f, 0.62f, 0.9f, 0.62f); L(pen, 0.64f, 0.1f, 0.64f, 0.9f);
+                        using var thick = new Pen(acc, lw * 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                        L(thick, 0.1f, 0.36f, 0.9f, 0.36f); L(thick, 0.36f, 0.1f, 0.36f, 0.9f);
+                        return;
+                    }
+                case "wrap_text":
+                    // baris atas penuh; baris kedua membelok turun lalu kembali ke kiri (panah aksen), baris ketiga pendek
+                    L(pen, 0.12f, 0.2f, 0.88f, 0.2f);
+                    L(accPen, 0.12f, 0.46f, 0.72f, 0.46f);
+                    g.DrawArc(accPen, R(0.58f, 0.46f, 0.28f, 0.3f), -90, 180);
+                    L(accPen, 0.72f, 0.76f, 0.5f, 0.76f); L(accPen, 0.5f, 0.76f, 0.59f, 0.67f); L(accPen, 0.5f, 0.76f, 0.59f, 0.85f);
+                    L(pen, 0.12f, 0.76f, 0.34f, 0.76f);
+                    return;
+                case "valign_top":
+                    L(pen, 0.14f, 0.14f, 0.86f, 0.14f);
+                    L(accPen, 0.5f, 0.86f, 0.5f, 0.3f); L(accPen, 0.5f, 0.3f, 0.34f, 0.46f); L(accPen, 0.5f, 0.3f, 0.66f, 0.46f);
+                    return;
+                case "valign_middle":
+                    L(pen, 0.14f, 0.5f, 0.86f, 0.5f);
+                    L(accPen, 0.5f, 0.06f, 0.5f, 0.36f); L(accPen, 0.5f, 0.36f, 0.38f, 0.24f); L(accPen, 0.5f, 0.36f, 0.62f, 0.24f);
+                    L(accPen, 0.5f, 0.94f, 0.5f, 0.64f); L(accPen, 0.5f, 0.64f, 0.38f, 0.76f); L(accPen, 0.5f, 0.64f, 0.62f, 0.76f);
+                    return;
+                case "valign_bottom":
+                    L(pen, 0.14f, 0.86f, 0.86f, 0.86f);
+                    L(accPen, 0.5f, 0.14f, 0.5f, 0.7f); L(accPen, 0.5f, 0.7f, 0.34f, 0.54f); L(accPen, 0.5f, 0.7f, 0.66f, 0.54f);
+                    return;
+                case "row_height":
+                    L(pen, 0.1f, 0.2f, 0.9f, 0.2f); L(pen, 0.1f, 0.8f, 0.9f, 0.8f);
+                    L(accPen, 0.5f, 0.3f, 0.5f, 0.7f); L(accPen, 0.5f, 0.3f, 0.4f, 0.4f); L(accPen, 0.5f, 0.3f, 0.6f, 0.4f); L(accPen, 0.5f, 0.7f, 0.4f, 0.6f); L(accPen, 0.5f, 0.7f, 0.6f, 0.6f);
                     return;
                 case "row_add":
                 case "row_del":

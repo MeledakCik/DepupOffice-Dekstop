@@ -29,6 +29,17 @@ namespace DepupOfficeDesktop.Core
             /// tersimpan, teks rumus aslinya (tanpa "=") ada di sini agar ditulis lagi apa adanya saat berkas disimpan.
             /// </summary>
             public Dictionary<(int Row, int Col), string> KeptFormulas { get; init; } = new();
+            /// <summary>Tinggi baris khusus (pt, customHeight); 0 = baris disembunyikan. Baris lain setinggi isinya.</summary>
+            public Dictionary<int, float> RowH { get; init; } = new();
+            /// <summary>Baris / kolom beku (freeze panes) di kiri-atas lembar.</summary>
+            public int FreezeRows { get; init; }
+            public int FreezeCols { get; init; }
+            /// <summary>Rentang saringan otomatis (AutoFilter): baris pertama = judul kolom. null = tanpa saringan.</summary>
+            public CellRange? FilterRange { get; init; }
+            /// <summary>Nilai yang ditampilkan saringan per kolom (indeks kolom lembar; "" = sel kosong). Kolom tanpa entri = semua.</summary>
+            public Dictionary<int, HashSet<string>> FilterShown { get; init; } = new();
+            /// <summary>Baris data yang sedang disembunyikan saringan (bukan disembunyikan manual).</summary>
+            public HashSet<int> FilterHidden { get; init; } = new();
             /// <summary>Lembar disembunyikan di Excel (state="hidden").</summary>
             public bool Hidden { get; init; }
             /// <summary>Pemisah kolom CSV asal (',' ';' atau tab); '\0' bila bukan CSV.</summary>
@@ -42,6 +53,9 @@ namespace DepupOfficeDesktop.Core
             public SortedSet<string> Unsupported { get; init; } = new(StringComparer.Ordinal);
             /// <summary>Lembar yang tidak bisa dimuat (rusak / terlalu besar). Menimpa berkas akan menghilangkannya.</summary>
             public List<string> Skipped { get; init; } = new();
+            /// <summary>Huruf bawaan buku kerja (font 0 di styles.xml): sel tanpa jenis/ukuran huruf sendiri memakainya.</summary>
+            public string FontName { get; init; } = "Calibri";
+            public float FontSize { get; init; } = 11f;
         }
 
         // ================= DOCX =================
@@ -266,7 +280,9 @@ namespace DepupOfficeDesktop.Core
             bool richText = false;
             var shared = Part(PartOfType("sharedStrings", "xl/sharedStrings.xml")) is { } ss ? ParseSharedStrings(ss, out richText) : new List<string>();
             if (richText) unsupported.Add("format sebagian teks dalam sel");
-            var (xfs, xfLoss) = Part(PartOfType("styles", "xl/styles.xml")) is { } st ? ParseStyles(st) : (new List<SheetStyle>(), new List<int>());
+            var theme = ParseThemeColors(Part(PartOfType("theme", "xl/theme/theme1.xml")));
+            var styles = Part(PartOfType("styles", "xl/styles.xml")) is { } st ? ParseStyles(st, theme) : new StyleInfo(new(), new(), null, 0f);
+            var (xfs, xfLoss) = (styles.Xfs, styles.Loss);
 
             var sheets = new List<Sheet>();
             var skipped = new List<string>();
@@ -285,10 +301,12 @@ namespace DepupOfficeDesktop.Core
                 }
                 var merges = new List<CellRange>();
                 var colW = new Dictionary<int, float>();
+                var rowH = new Dictionary<int, float>();
+                var extras = new SheetExtras();
                 var styleMap = new Dictionary<(int Row, int Col), SheetStyle>();
                 var kept = new Dictionary<(int Row, int Col), string>();
                 List<List<string>> rows;
-                try { rows = ParseWorksheet(data, shared, preserveFormulas, editing, merges, colW, xfs, styleMap, xfLoss, kept, unsupported, ref styleLoss); }
+                try { rows = ParseWorksheet(data, shared, preserveFormulas, editing, merges, colW, rowH, extras, xfs, styleMap, xfLoss, kept, unsupported, ref styleLoss); }
                 catch (InvalidDataException ex) when (!firstOnly && IsTooLarge(ex))
                 {
                     skipped.Add(name);
@@ -301,6 +319,15 @@ namespace DepupOfficeDesktop.Core
                 if (rows.Count == 0 && merges.Count > 0) rows.Add(new List<string>());
                 foreach (var row in rows) while (row.Count < width) row.Add("");
                 foreach (var k in colW.Keys.Where(c => c >= width + 64).ToList()) colW.Remove(k);
+                foreach (var k in rowH.Keys.Where(r => r >= rows.Count).ToList()) rowH.Remove(k);   // baris kosong di bawah data
+                // baris tersembunyi di dalam saringan = hasil saringan (editor menghitungnya lagi dari nilai yang dipilih)
+                var filterHidden = new HashSet<int>();
+                if (extras.FilterRange is { } fr)
+                    foreach (var k in rowH.Where(kv => kv.Value <= 0f && kv.Key > fr.Top && kv.Key <= fr.Bottom).Select(kv => kv.Key).ToList())
+                    {
+                        rowH.Remove(k);
+                        filterHidden.Add(k);
+                    }
                 cells += (long)Math.Max(1, rows.Count) * Math.Max(1, width);
                 if (editing && cells > MaxBookCells)
                 {
@@ -309,16 +336,26 @@ namespace DepupOfficeDesktop.Core
                 }
                 // berkas bergaya: gaya sel apa adanya (seperti Android). Tanpa gaya sama sekali: baris pertama dianggap judul (lama)
                 var bold = styleMap.Count > 0 ? new HashSet<int>() : new HashSet<int> { 0 };
-                sheets.Add(new Sheet(name, rows, bold) { Merges = merges, ColW = colW, Styles = styleMap, KeptFormulas = kept, Hidden = entry.Hidden });
+                sheets.Add(new Sheet(name, rows, bold)
+                {
+                    Merges = merges, ColW = colW, RowH = rowH, Styles = styleMap, KeptFormulas = kept, Hidden = entry.Hidden,
+                    FreezeRows = extras.FreezeRows, FreezeCols = extras.FreezeCols,
+                    FilterRange = extras.FilterRange, FilterShown = extras.FilterShown, FilterHidden = filterHidden
+                });
                 if (firstOnly) break;
             }
             if (sheets.Count == 0 && (firstOnly || skipped.Count == 0)) return null;
             if ((styleLoss & LossNumFmt) != 0) unsupported.Add(LabelNumFmt);
             if ((styleLoss & LossBorder) != 0) unsupported.Add("warna atau garis miring pada garis tepi sel");
-            if ((styleLoss & LossFont) != 0) unsupported.Add("warna, ukuran, atau jenis huruf per sel");
-            if ((styleLoss & LossAlign) != 0) unsupported.Add("perataan vertikal / teks terbungkus");
-            if ((styleLoss & LossFill) != 0) unsupported.Add("warna isi dari tema atau pola");
-            return new Book(sheets) { Unsupported = unsupported, Skipped = skipped };
+            if ((styleLoss & LossFont) != 0) unsupported.Add("huruf superskrip / subskrip di sel");
+            if ((styleLoss & LossAlign) != 0) unsupported.Add("inden, rotasi teks, atau perataan khusus di sel");
+            if ((styleLoss & LossFill) != 0) unsupported.Add("isi sel berpola atau gradasi");
+            return new Book(sheets)
+            {
+                Unsupported = unsupported, Skipped = skipped,
+                FontName = string.IsNullOrWhiteSpace(styles.FontName) ? "Calibri" : styles.FontName!,
+                FontSize = styles.FontSize > 0 ? styles.FontSize : 11f
+            };
         }
 
         /// <summary>Bagian paket yang tidak dibaca editor sama sekali (grafik, gambar, PivotTable, makro, …).</summary>
@@ -410,7 +447,7 @@ namespace DepupOfficeDesktop.Core
                         case "definedName":
                             string dn = r.GetAttribute("name") ?? "";
                             if (dn.StartsWith("_xlnm.Print_", StringComparison.OrdinalIgnoreCase)) unsupported.Add("area / judul cetak");
-                            else if (dn.StartsWith("_xlnm._FilterDatabase", StringComparison.OrdinalIgnoreCase)) unsupported.Add("filter");
+                            else if (dn.StartsWith("_xlnm._FilterDatabase", StringComparison.OrdinalIgnoreCase)) { }   // ditulis lagi dari saringan lembar
                             else if (!dn.StartsWith("_xlnm.", StringComparison.OrdinalIgnoreCase)) unsupported.Add("nama rentang (Name Manager)");
                             break;
                         case "workbookProtection":
@@ -466,11 +503,70 @@ namespace DepupOfficeDesktop.Core
         /// ditulis ulang editor (format angka bawaan yang tidak dikenal, warna/garis miring garis tepi, huruf yang berbeda dari
         /// huruf bawaan buku kerja, perataan vertikal, isi warna tema).
         /// </summary>
-        private static (List<SheetStyle> Xfs, List<int> Loss) ParseStyles(byte[] data)
+        private sealed record StyleInfo(List<SheetStyle> Xfs, List<int> Loss, string? FontName, float FontSize);
+
+        /// <summary>Isi worksheet selain sel: baris/kolom beku dan saringan otomatis.</summary>
+        private sealed class SheetExtras
+        {
+            public int FreezeRows, FreezeCols;
+            public CellRange? FilterRange;
+            public readonly Dictionary<int, HashSet<string>> FilterShown = new();
+        }
+
+        /// <summary>Warna tema Office bawaan (urutan indeks tema SpreadsheetML: lt1, dk1, lt2, dk2, aksen 1–6, tautan).</summary>
+        private static readonly int[] DefaultTheme = { 0xFFFFFF, 0x000000, 0xE7E6E6, 0x44546A, 0x4472C4, 0xED7D31, 0xA5A5A5, 0xFFC000, 0x5B9BD5, 0x70AD47, 0x0563C1, 0x954F72 };
+
+        /// <summary>Warna tema dari theme1.xml (indeks 0/1 dan 2/3 tertukar seperti di Excel); tanpa tema = tema Office.</summary>
+        private static int[] ParseThemeColors(byte[]? data)
+        {
+            var t = (int[])DefaultTheme.Clone();
+            if (data == null) return t;
+            string[] order = { "lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink" };
+            try
+            {
+                using var ms = new MemoryStream(data);
+                using var r = XmlReader.Create(ms, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore });
+                bool inScheme = false; int slot = -1;
+                while (r.Read())
+                {
+                    if (r.NodeType == XmlNodeType.Element)
+                    {
+                        string n = r.LocalName;
+                        int i = Array.IndexOf(order, n);
+                        if (n == "clrScheme") inScheme = true;
+                        else if (inScheme && i >= 0) slot = i;
+                        else if (inScheme && slot >= 0 && n is "srgbClr" or "sysClr")
+                        {
+                            string? v = n == "srgbClr" ? r.GetAttribute("val") : r.GetAttribute("lastClr");
+                            if (v is { Length: 6 } && int.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int c)) t[slot] = c;
+                            slot = -1;
+                        }
+                    }
+                    else if (r.NodeType == XmlNodeType.EndElement && r.LocalName == "clrScheme") break;
+                }
+            }
+            catch (XmlException) { }
+            return t;
+        }
+
+        /// <summary>Warna &lt;color&gt;/&lt;fgColor&gt; di posisi pembaca → ARGB (rgb, tema + tint, indeks); null = otomatis / tidak dikenal.</summary>
+        private static int? ColorAt(XmlReader r, int[] theme)
+        {
+            if (r.GetAttribute("auto") is "1" or "true") return null;
+            int? rgb = null;
+            if (r.GetAttribute("rgb") is { Length: >= 6 } hex && int.TryParse(hex[^6..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int v)) rgb = v;
+            else if (int.TryParse(r.GetAttribute("theme"), out int th) && th >= 0 && th < theme.Length) rgb = theme[th];
+            else if (int.TryParse(r.GetAttribute("indexed"), out int ix) && ix >= 0 && ix < Office.XlsxHtml.DEFAULT_INDEXED.Length) rgb = Office.XlsxHtml.DEFAULT_INDEXED[ix];   // 64 = warna sistem (otomatis)
+            if (rgb is int c && double.TryParse(r.GetAttribute("tint"), NumberStyles.Float, CultureInfo.InvariantCulture, out double tint) && tint != 0)
+                rgb = Office.OxUtil.Tint(c, (float)Math.Clamp(tint, -1, 1));
+            return rgb is int x ? unchecked((int)0xFF000000) | (x & 0xFFFFFF) : null;
+        }
+
+        private static StyleInfo ParseStyles(byte[] data, int[] theme)
         {
             var fonts = new List<SheetStyle>();
-            var fontLook = new List<string>();     // jenis|ukuran|warna|posisi: dibandingkan dengan huruf bawaan (font 0)
             var fontLoss = new List<bool>();
+            string baseName = ""; float baseSize = 0f; int baseColor = 0;   // huruf bawaan buku kerja (font 0)
             var fills = new List<int>();
             var fillLoss = new List<bool>();
             var borderLoss = new List<bool>();
@@ -484,16 +580,25 @@ namespace DepupOfficeDesktop.Core
                 using var r = XmlReader.Create(ms, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore });
                 string section = "";
                 SheetStyle? font = null;
-                string fName = "", fSize = "", fColor = "", fVert = "";
+                string fName = "", fSize = "", fVert = ""; int fColor = 0;
                 bool inFill = false, solid = false, fillOdd = false; int fillColor = 0;
                 bool inBorder = false, borderOdd = false;
                 int borderVal = 0, borderSide = -1;
-                int xfFont = -1, xfFill = 0, xfAlign = HAlign.AUTO, xfLoss = 0, xfBorder = 0; string? xfNumFmt = null; bool inXf = false;
+                int xfFont = -1, xfFill = 0, xfAlign = HAlign.AUTO, xfVAlign = VAlign.AUTO, xfLoss = 0, xfBorder = 0; string? xfNumFmt = null; bool inXf = false, xfWrap = false;
                 static bool On(string? v) => v != "0" && v != "false";
                 void FinishFont()
                 {
-                    fonts.Add(font ?? SheetStyle.Default);
-                    fontLook.Add($"{fName.ToLowerInvariant()}|{fSize}|{fColor}|{fVert}");
+                    // jenis/ukuran/warna yang sama dengan huruf bawaan dicatat sebagai bawaan (ikut huruf bawaan saat disimpan)
+                    var f = font ?? SheetStyle.Default;
+                    float size = float.TryParse(fSize, NumberStyles.Float, CultureInfo.InvariantCulture, out float sz) && sz > 0 ? sz : 0f;
+                    if (fonts.Count == 0) { baseName = fName; baseSize = size; baseColor = fColor; fonts.Add(f); }
+                    else fonts.Add(f with
+                    {
+                        FontName = fName.Length > 0 && !fName.Equals(baseName, StringComparison.OrdinalIgnoreCase) ? fName : null,
+                        FontSize = size > 0 && Math.Abs(size - (baseSize > 0 ? baseSize : 11f)) > 0.01f ? size : 0f,
+                        FontColor = fColor != 0 && fColor != baseColor ? fColor : 0
+                    });
+                    fontLoss.Add(fVert is "superscript" or "subscript");
                     font = null;
                 }
                 void FinishXf()
@@ -502,7 +607,8 @@ namespace DepupOfficeDesktop.Core
                     xfs.Add(f with
                     {
                         Align = xfAlign, Fill = xfFill >= 0 && xfFill < fills.Count ? fills[xfFill] : 0,
-                        NumFmt = xfNumFmt, Border = xfBorder >= 0 && xfBorder < borders.Count ? borders[xfBorder] : 0
+                        NumFmt = xfNumFmt, Border = xfBorder >= 0 && xfBorder < borders.Count ? borders[xfBorder] : 0,
+                        Wrap = xfWrap, VertAlign = xfVAlign
                     });
                     if (xfFont >= 0 && xfFont < fontLoss.Count && fontLoss[xfFont]) xfLoss |= LossFont;
                     if (xfFill >= 0 && xfFill < fillLoss.Count && fillLoss[xfFill]) xfLoss |= LossFill;
@@ -519,7 +625,7 @@ namespace DepupOfficeDesktop.Core
                         {
                             case "fonts": case "fills": case "cellXfs": case "cellStyleXfs": case "borders": case "dxfs": case "numFmts": case "cellStyles": section = n; break;
                             case "font" when section == "fonts":
-                                font = SheetStyle.Default; fName = fSize = fColor = fVert = "";
+                                font = SheetStyle.Default; fName = fSize = fVert = ""; fColor = 0;
                                 if (empty) FinishFont();
                                 break;
                             case "b" when font != null: font = font.Value with { Bold = On(r.GetAttribute("val")) }; break;
@@ -528,12 +634,7 @@ namespace DepupOfficeDesktop.Core
                             case "strike" when font != null: font = font.Value with { Strike = On(r.GetAttribute("val")) }; break;
                             case "sz" when font != null: fSize = r.GetAttribute("val") ?? ""; break;
                             case "name" when font != null: fName = r.GetAttribute("val") ?? ""; break;
-                            case "color" when font != null:
-                                fColor = r.GetAttribute("rgb") is { } rgbC ? "rgb:" + rgbC.ToUpperInvariant()
-                                    : r.GetAttribute("theme") is { } th ? "theme:" + th + ":" + r.GetAttribute("tint")
-                                    : r.GetAttribute("indexed") is { } ix ? "indexed:" + ix
-                                    : r.GetAttribute("auto") is { } au && On(au) ? "auto" : "";
-                                break;
+                            case "color" when font != null: fColor = ColorAt(r, theme) ?? 0; break;
                             case "vertAlign" when font != null: fVert = r.GetAttribute("val") ?? ""; break;
                             case "fill" when section == "fills":
                                 inFill = true; solid = false; fillColor = 0; fillOdd = false;
@@ -546,9 +647,8 @@ namespace DepupOfficeDesktop.Core
                                 break;
                             case "gradientFill" when inFill: fillOdd = true; break;
                             case "fgColor" when inFill:
-                                if (r.GetAttribute("rgb") is { Length: >= 6 } rgb && int.TryParse(rgb[^6..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int c))
-                                    fillColor = unchecked((int)0xFF000000) | c;
-                                else fillOdd |= solid;   // warna tema / indeks: tidak dipetakan editor
+                                if (ColorAt(r, theme) is int fg) fillColor = fg;   // rgb, warna tema (+ tint), indeks: ditulis ulang sebagai rgb
+                                else fillOdd |= solid;
                                 break;
                             case "numFmt" when section == "numFmts":
                                 if (int.TryParse(r.GetAttribute("numFmtId"), out int nfId)) numFmts[nfId] = r.GetAttribute("formatCode") ?? "General";
@@ -584,6 +684,8 @@ namespace DepupOfficeDesktop.Core
                                 xfFont = int.TryParse(r.GetAttribute("fontId"), out int fi) ? fi : 0;
                                 xfFill = int.TryParse(r.GetAttribute("fillId"), out int li) ? li : 0;
                                 xfAlign = HAlign.AUTO;
+                                xfVAlign = VAlign.AUTO;
+                                xfWrap = false;
                                 xfLoss = 0;
                                 xfNumFmt = null;
                                 if (int.TryParse(r.GetAttribute("numFmtId"), out int nf) && nf != 0)
@@ -598,8 +700,10 @@ namespace DepupOfficeDesktop.Core
                                 break;
                             case "alignment" when inXf:
                                 xfAlign = r.GetAttribute("horizontal") switch { "left" => HAlign.LEFT, "center" or "centerContinuous" => HAlign.CENTER, "right" => HAlign.RIGHT, _ => HAlign.AUTO };
-                                if (r.GetAttribute("vertical") is { } va && va != "bottom" && va != "center") xfLoss |= LossAlign;
-                                if (On(r.GetAttribute("wrapText") ?? "0") || On(r.GetAttribute("shrinkToFit") ?? "0")
+                                string? va = r.GetAttribute("vertical");
+                                xfVAlign = va switch { "top" => VAlign.TOP, "center" or "justify" or "distributed" => VAlign.CENTER, "bottom" => VAlign.BOTTOM, _ => VAlign.AUTO };
+                                xfWrap = On(r.GetAttribute("wrapText") ?? "0");
+                                if (va is "justify" or "distributed" || On(r.GetAttribute("shrinkToFit") ?? "0")
                                     || r.GetAttribute("indent") is { } ind && ind != "0"
                                     || r.GetAttribute("textRotation") is { } rot && rot != "0"
                                     || r.GetAttribute("horizontal") is "justify" or "fill" or "distributed")
@@ -612,30 +716,21 @@ namespace DepupOfficeDesktop.Core
                         switch (r.LocalName)
                         {
                             case "font" when font != null: FinishFont(); break;
-                            case "fonts":
-                                // editor menulis satu jenis/ukuran/warna huruf untuk semua sel: hanya huruf yang berbeda dari
-                                // huruf bawaan buku kerja (font 0) yang benar-benar hilang
-                                for (int k = 0; k < fontLook.Count; k++)
-                                {
-                                    string[] look = fontLook[k].Split('|'), base0 = fontLook[0].Split('|');
-                                    fontLoss.Add(k > 0 && (look[0] != base0[0] || look[1] != base0[1] || look[2] != base0[2] || look[3].Length > 0));
-                                }
-                                break;
                             case "fill" when inFill: fills.Add(solid ? fillColor : 0); fillLoss.Add(fillOdd); inFill = false; break;
                             case "left" or "right" or "top" or "bottom" or "start" or "end" when inBorder: borderSide = -1; break;
                             case "border" when inBorder: borders.Add(borderVal); borderLoss.Add(borderOdd); inBorder = false; break;
                             case "xf" when inXf && section == "cellXfs": FinishXf(); break;
-                            case "cellXfs": return (xfs, loss);
+                            case "cellXfs": return new StyleInfo(xfs, loss, baseName, baseSize);
                         }
                     }
                 }
             }
             catch (XmlException) { }
-            return (xfs, loss);
+            return new StyleInfo(xfs, loss, baseName, baseSize);
         }
 
         private static List<List<string>> ParseWorksheet(byte[] data, List<string> shared, bool preserveFormulas, bool editing,
-            List<CellRange> merges, Dictionary<int, float> colW, List<SheetStyle> xfs, Dictionary<(int Row, int Col), SheetStyle> styleMap,
+            List<CellRange> merges, Dictionary<int, float> colW, Dictionary<int, float> rowH, SheetExtras extras, List<SheetStyle> xfs, Dictionary<(int Row, int Col), SheetStyle> styleMap,
             List<int> xfLoss, Dictionary<(int Row, int Col), string> kept, SortedSet<string> unsupported, ref int styleLoss)
         {
             var cells = new Dictionary<int, Dictionary<int, string>>();
@@ -648,7 +743,9 @@ namespace DepupOfficeDesktop.Core
                 using var r = XmlReader.Create(ms, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore });
                 int row = -1, col = -1;
                 string cellType = "";
-                bool inValue = false, inInline = false, inFormula = false, inPhonetic = false, inHeaderFooter = false;
+                bool inValue = false, inInline = false, inFormula = false, inPhonetic = false, inHeaderFooter = false, inAutoFilter = false;
+                int filterCol = -1;
+                HashSet<string>? filterVals = null;
                 int masterSi = -1;
                 var val = new StringBuilder();
                 var formula = new StringBuilder();
@@ -681,8 +778,14 @@ namespace DepupOfficeDesktop.Core
                             case "row":
                                 row = int.TryParse(r.GetAttribute("r"), out int rr) ? rr - 1 : row + 1;
                                 col = -1;
-                                if (r.GetAttribute("hidden") is "1" or "true") unsupported.Add("baris tersembunyi");
-                                if (r.GetAttribute("customHeight") is "1" or "true") unsupported.Add("tinggi baris");
+                                // tinggi khusus (customHeight) & baris tersembunyi; tinggi hasil pas otomatis Excel dihitung ulang editor
+                                if (row >= 0 && row < 1_048_576)
+                                {
+                                    if (r.GetAttribute("hidden") is "1" or "true") rowH[row] = 0f;
+                                    else if (r.GetAttribute("customHeight") is "1" or "true"
+                                             && float.TryParse(r.GetAttribute("ht"), NumberStyles.Float, CultureInfo.InvariantCulture, out float ht) && ht >= 0)
+                                        rowH[row] = Math.Min(ht, 409f);
+                                }
                                 break;
                             case "c":
                                 cellType = r.GetAttribute("t") ?? "";
@@ -735,11 +838,39 @@ namespace DepupOfficeDesktop.Core
                             case "datavalidation": unsupported.Add("validasi data / daftar pilihan"); break;
                             case "hyperlink": unsupported.Add("tautan (hyperlink)"); break;
                             case "sheetprotection": unsupported.Add("proteksi lembar"); break;
-                            case "autofilter": unsupported.Add("filter"); break;
+                            case "autofilter":
+                                // saringan nilai (centang daftar) dibawa editor; saringan angka/tanggal/warna belum
+                                if (CellRange.Parse(r.GetAttribute("ref")) is { } afr) extras.FilterRange = afr;
+                                inAutoFilter = !empty && extras.FilterRange != null;
+                                break;
+                            case "filtercolumn" when inAutoFilter:
+                                filterCol = int.TryParse(r.GetAttribute("colId"), out int fcId) && fcId >= 0 ? extras.FilterRange!.Value.Left + fcId : -1;
+                                filterVals = null;
+                                break;
+                            case "filters" when filterCol >= 0:
+                                filterVals = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                                if (r.GetAttribute("blank") is "1" or "true") filterVals.Add("");
+                                extras.FilterShown[filterCol] = filterVals;
+                                break;
+                            case "filter" when filterVals != null:
+                                filterVals.Add(r.GetAttribute("val") ?? "");
+                                break;
+                            case "dategroupitem" or "customfilters" or "top10" or "dynamicfilter" or "colorfilter" or "iconfilter" when inAutoFilter:
+                                unsupported.Add("saringan angka, tanggal, atau warna");
+                                if (filterCol >= 0) extras.FilterShown.Remove(filterCol);
+                                filterVals = null;
+                                break;
                             case "sparklinegroup": unsupported.Add("sparkline"); break;
                             case "tabcolor": unsupported.Add("warna tab lembar"); break;
                             case "pane":
-                                if (r.GetAttribute("state") is "frozen" or "frozenSplit") unsupported.Add("baris / kolom beku (freeze panes)");
+                                // baris/kolom beku; panel terbagi biasa (split) tidak disimpan di berkas oleh editor
+                                if (r.GetAttribute("state") is "frozen" or "frozenSplit")
+                                {
+                                    double.TryParse(r.GetAttribute("xSplit"), NumberStyles.Float, CultureInfo.InvariantCulture, out double xs);
+                                    double.TryParse(r.GetAttribute("ySplit"), NumberStyles.Float, CultureInfo.InvariantCulture, out double ys);
+                                    extras.FreezeCols = (int)Math.Clamp(xs, 0, 200);
+                                    extras.FreezeRows = (int)Math.Clamp(ys, 0, 1000);
+                                }
                                 break;
                             case "pagesetup":
                                 if (r.GetAttribute("orientation") == "landscape" || r.GetAttribute("scale") is { } sc && sc != "100"
@@ -781,6 +912,8 @@ namespace DepupOfficeDesktop.Core
                             case "oddheader" or "oddfooter" or "evenheader" or "evenfooter" or "firstheader" or "firstfooter":
                                 inHeaderFooter = false;
                                 break;
+                            case "autofilter": inAutoFilter = false; filterCol = -1; filterVals = null; break;
+                            case "filtercolumn": filterCol = -1; filterVals = null; break;
                             case "c":
                                 if (row >= 0 && col >= 0)
                                 {

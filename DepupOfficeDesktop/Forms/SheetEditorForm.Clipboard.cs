@@ -168,14 +168,32 @@ namespace DepupOfficeDesktop.Forms
             Edit(() => { foreach (var (r, c) in SelCells().ToList()) { EnsureCell(r, c); _matrix[r][c].Align = v; } });
         }
 
-        /// <summary>Perataan tampil: pilihan sel, atau otomatis (angka kanan, teks kiri) seperti Android.</summary>
-        private DataGridViewContentAlignment AlignOf(SheetCell cell, int r, int c) => cell.Align switch
+        /// <summary>
+        /// Perataan tampil: mendatar pilihan sel atau otomatis (angka kanan, teks kiri) seperti Android; tegak seperti Excel —
+        /// di baris setinggi bawaan teks di tengah, di baris yang lebih tinggi atas/tengah/bawah (otomatis = bawah).
+        /// </summary>
+        private DataGridViewContentAlignment AlignOf(SheetCell cell, int r, int c, bool? tallRow = null)
         {
-            HAlign.LEFT => DataGridViewContentAlignment.MiddleLeft,
-            HAlign.CENTER => DataGridViewContentAlignment.MiddleCenter,
-            HAlign.RIGHT => DataGridViewContentAlignment.MiddleRight,
-            _ => cell.ValStr.Length > 0 && cell.NumFmt != SheetFormat.Text && CellResult(r, c) is double ? DataGridViewContentAlignment.MiddleRight : DataGridViewContentAlignment.MiddleLeft
-        };
+            int h = cell.Align switch
+            {
+                HAlign.LEFT or HAlign.CENTER or HAlign.RIGHT => cell.Align,
+                _ => cell.ValStr.Length > 0 && cell.NumFmt != SheetFormat.Text && CellResult(r, c) is double ? HAlign.RIGHT : HAlign.LEFT
+            };
+            bool tall = tallRow ?? (_rowPx.TryGetValue(r, out int px) && px > _grid.RowTemplate.Height + 1);
+            int v = SheetLayout.EffectiveVAlign(cell.VertAlign, tall);
+            return (v, h) switch
+            {
+                (VAlign.TOP, HAlign.LEFT) => DataGridViewContentAlignment.TopLeft,
+                (VAlign.TOP, HAlign.CENTER) => DataGridViewContentAlignment.TopCenter,
+                (VAlign.TOP, _) => DataGridViewContentAlignment.TopRight,
+                (VAlign.BOTTOM, HAlign.LEFT) => DataGridViewContentAlignment.BottomLeft,
+                (VAlign.BOTTOM, HAlign.CENTER) => DataGridViewContentAlignment.BottomCenter,
+                (VAlign.BOTTOM, _) => DataGridViewContentAlignment.BottomRight,
+                (_, HAlign.LEFT) => DataGridViewContentAlignment.MiddleLeft,
+                (_, HAlign.CENTER) => DataGridViewContentAlignment.MiddleCenter,
+                _ => DataGridViewContentAlignment.MiddleRight
+            };
+        }
 
         internal void FillSelection(Color color) =>
             Edit(() => { foreach (var (r, c) in SelCells().ToList()) { EnsureCell(r, c); _matrix[r][c].BgColor = color; } });
@@ -183,19 +201,26 @@ namespace DepupOfficeDesktop.Forms
         private void ShowFillMenu(Control anchor)
         {
             var menu = new ContextMenuStrip();
-            Bitmap Sw(Color c)
+            menu.Items.Add("Tanpa isi (putih)", SwatchImage(Color.White), (s, e) => FillSelection(Color.White));
+            menu.Items.Add("Abu-abu (judul kolom)", SwatchImage(Theme.SHEET_HEAD), (s, e) => FillSelection(Theme.SHEET_HEAD));
+            menu.Items.Add("Biru (baris total)", SwatchImage(Theme.SHEET_TOTAL), (s, e) => FillSelection(Theme.SHEET_TOTAL));
+            menu.Items.Add(new ToolStripSeparator());
+            foreach (var (name, rgb) in new[]
             {
-                int z = Theme.S(16);
-                var b = new Bitmap(z, z);
-                using var g = Graphics.FromImage(b);
-                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using (var br = new SolidBrush(c)) g.FillEllipse(br, 1, 1, z - 3, z - 3);
-                using (var p = new Pen(Theme.LINE)) g.DrawEllipse(p, 1, 1, z - 3, z - 3);
-                return b;
+                ("Kuning muda", 0xFFF2CC), ("Hijau muda", 0xE2EFDA), ("Biru muda", 0xDDEBF7), ("Merah muda", 0xFCE4D6),
+                ("Biru tua (huruf putih)", 0x1F4E79), ("Hijau tua (huruf putih)", 0x38761D)
+            })
+            {
+                var c = Color.FromArgb(unchecked((int)0xFF000000) | rgb);
+                menu.Items.Add(name, SwatchImage(c), (s, e) => FillSelection(c));
             }
-            menu.Items.Add("Tanpa isi (putih)", Sw(Color.White), (s, e) => FillSelection(Color.White));
-            menu.Items.Add("Abu-abu (judul kolom)", Sw(Theme.SHEET_HEAD), (s, e) => FillSelection(Theme.SHEET_HEAD));
-            menu.Items.Add("Biru (baris total)", Sw(Theme.SHEET_TOTAL), (s, e) => FillSelection(Theme.SHEET_TOTAL));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Warna lain…", null, (s, e) =>
+            {
+                var cur = _activeRow < _matrix.Count && _activeCol < _matrix[_activeRow].Count ? _matrix[_activeRow][_activeCol].BgColor : Color.White;
+                using var cd = new ColorDialog { FullOpen = true, Color = cur };
+                if (cd.ShowDialog(this) == DialogResult.OK) FillSelection(Color.FromArgb(255, cd.Color));
+            });
             menu.Closed += (s, e) => BeginInvoke(new Action(menu.Dispose));
             menu.Show(anchor, new Point(0, anchor.Height + Theme.S(4)));
         }

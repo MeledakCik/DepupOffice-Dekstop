@@ -296,6 +296,27 @@ namespace DepupOfficeDesktop.Core
         public static Font FontBody(float sizePt = 10f, FontStyle style = FontStyle.Regular)
             => Make(BodyFamily, sizePt, style);
 
+        private static readonly Dictionary<(string, FontStyle), bool> FamilyHasStyle = new();
+
+        /// <summary>
+        /// Huruf dengan jenis tertentu (huruf sel Spreadsheet). Jenis yang tidak terpasang, atau tidak punya gaya itu (mis.
+        /// huruf tulisan tangan tanpa versi tegak), memakai huruf isi aplikasi. Dari cache: jangan di-Dispose.
+        /// </summary>
+        public static Font FontNamed(string family, float sizePt, FontStyle style = FontStyle.Regular)
+        {
+            bool ok;
+            lock (FontGate)
+            {
+                if (!FamilyHasStyle.TryGetValue((family, style), out ok))
+                {
+                    try { using var ff = new FontFamily(family); ok = ff.IsStyleAvailable(style & (FontStyle.Bold | FontStyle.Italic)); }
+                    catch (ArgumentException) { ok = false; }
+                    FamilyHasStyle[(family, style)] = ok;
+                }
+            }
+            return Make(ok ? family : BodyFamily, sizePt, style);
+        }
+
         public static Font FontMono(float sizePt = 10f)
         {
             _monoName ??= FontExists("Cascadia Mono") ? "Cascadia Mono" : "Consolas";

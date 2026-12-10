@@ -7,15 +7,30 @@ namespace DepupOfficeDesktop.Core
     }
 
     /// <summary>
+    /// Perataan tegak sel. AUTO = bawaan Excel (bawah). Di baris setinggi bawaan semua perataan tampak sama seperti di Excel
+    /// (teks di tengah baris editor); di baris yang lebih tinggi AUTO/BOTTOM ke bawah, TOP ke atas, CENTER di tengah.
+    /// </summary>
+    public static class VAlign
+    {
+        public const int AUTO = 0, TOP = 1, CENTER = 2, BOTTOM = 3;
+    }
+
+    /// <summary>
     /// Gaya sel editor Sheet (bagian CellStyle Android yang dipakai desktop): tebal, miring, garis bawah, coret, perataan,
-    /// warna isi, ditambah format angka dan garis tepi. Ditulis/dibaca di styles.xml .xlsx dengan aturan yang sama dengan
-    /// XlsxWriter.kt / XlsxBookReader.kt.
+    /// warna isi, ditambah format angka, garis tepi, warna/ukuran/jenis huruf, teks terbungkus, dan perataan tegak. Ditulis/
+    /// dibaca di styles.xml .xlsx dengan aturan yang sama dengan XlsxWriter.kt / XlsxBookReader.kt.
     /// </summary>
     /// <param name="Fill">Warna isi ARGB; 0 = tanpa isi.</param>
     /// <param name="NumFmt">Kode format angka Excel ("#,##0", "0%", "dd/mm/yyyy", "\"Rp\"#,##0", …); null = Umum.</param>
     /// <param name="Border">Garis tepi per sisi (<see cref="SheetBorder"/>); 0 = tanpa garis.</param>
+    /// <param name="FontColor">Warna huruf ARGB; 0 = otomatis (hitam).</param>
+    /// <param name="FontSize">Ukuran huruf (pt); 0 = ukuran bawaan buku kerja.</param>
+    /// <param name="FontName">Jenis huruf; null = huruf bawaan buku kerja.</param>
+    /// <param name="Wrap">Teks terbungkus di dalam sel.</param>
+    /// <param name="VertAlign">Perataan tegak (<see cref="VAlign"/>).</param>
     public readonly record struct SheetStyle(bool Bold = false, bool Italic = false, bool Underline = false, bool Strike = false,
-        int Align = HAlign.AUTO, int Fill = 0, string? NumFmt = null, int Border = 0)
+        int Align = HAlign.AUTO, int Fill = 0, string? NumFmt = null, int Border = 0,
+        int FontColor = 0, float FontSize = 0f, string? FontName = null, bool Wrap = false, int VertAlign = VAlign.AUTO)
     {
         public static readonly SheetStyle Default = new();
         public bool IsDefault => this == Default;

@@ -77,7 +77,7 @@ namespace DepupOfficeDesktop.Forms
             try { if (current != null) dir = Path.GetDirectoryName(Path.GetFullPath(current)); }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
             bool csv = !forceXlsx && !asCopy && current != null && IsCsvPath(current);
-            string baseName = current != null ? Path.GetFileNameWithoutExtension(current) : AppStorage.BaseName(_newName);
+            string baseName = current != null ? Path.GetFileNameWithoutExtension(current) : AppStorage.SuggestedName(_newName);
             if (asCopy) baseName += " (salinan)";
             using var sfd = new SaveFileDialog
             {
@@ -183,7 +183,7 @@ namespace DepupOfficeDesktop.Forms
                 try
                 {
                     if (csvRows != null) WriteCsv(temp, csvRows, sep);
-                    else XlsxWriter.WriteBook(temp, book!, active);
+                    else XlsxWriter.WriteBook(temp, book!, active, _bookFontName, _bookFontSize);
                     ReplaceFile(temp, full);
                 }
                 finally

@@ -234,6 +234,8 @@ public sealed class SheetMergeWidthTests
             Assert.Contains("Tambah baris di akhir lembar", Names());
             Assert.DoesNotContain("Tebal", Names());
             form.RibbonTab = 3;
+            Assert.Contains("Urutkan tabel menurut kolom sel aktif, terkecil ke terbesar", Names());
+            form.RibbonTab = 4;
             Assert.Contains("Pratinjau halaman A4 seperti hasil cetak", Names());
             form.RibbonTab = 0;
 

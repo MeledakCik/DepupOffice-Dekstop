@@ -46,9 +46,12 @@ namespace DepupOfficeDesktop.Forms
                 {
                     var cell = _matrix[r][c];
                     h.Add(cell.ValStr); h.Add(cell.FontStyle); h.Add(cell.Align); h.Add(cell.BgColor.ToArgb()); h.Add(cell.NumFmt); h.Add(cell.Border);
+                    h.Add(cell.FontColor.ToArgb()); h.Add(cell.FontSize); h.Add(cell.FontName); h.Add(cell.Wrap); h.Add(cell.VertAlign);
                 }
             foreach (var m in _merges) h.Add(m);
             foreach (var kv in _colW.OrderBy(k => k.Key)) { h.Add(kv.Key); h.Add(kv.Value); }
+            foreach (var kv in _rowH.OrderBy(k => k.Key)) { h.Add(kv.Key); h.Add(kv.Value); }
+            if (_filter != null) foreach (var r in _filter.Hidden.OrderBy(x => x)) h.Add(r);
             return h.ToHashCode();
         }
 
@@ -67,15 +70,17 @@ namespace DepupOfficeDesktop.Forms
                     var mg = MergeAt(r, c);
                     var fill = SheetLayout.PrintFill(mg is { } m0 && m0.Top < _matrix.Count && m0.Left < _matrix[m0.Top].Count ? _matrix[m0.Top][m0.Left].BgColor : cell.BgColor);
                     var src = mg is { } m1 && m1.Top < _matrix.Count && m1.Left < _matrix[m1.Top].Count ? _matrix[m1.Top][m1.Left] : cell;
+                    // huruf, warna huruf & perataan tegak dari sel kiri-atas gabungan (yang teksnya tampil)
                     row.Add(new SheetLayout.Cell(DisplayValue(r, c), cell.IsBold, num, fill, src.Align, cell.IsItalic, cell.IsUnderline, cell.IsStrike,
-                        cell.Border, FormatInk(r, c) ?? default));
+                        cell.Border, FormatInk(r, c) ?? (src.FontColor.IsEmpty ? default : src.FontColor),
+                        src.FontSize > 0 ? src.FontSize / _bookFontSize : 1f, src.FontName, src.VertAlign));
                 }
                 rows.Add(row);
             }
             // lebar = lebar editor (dp × 0,75 → pt, seperti Android printGrid): yang muat di layar juga muat dicetak
             var widths = new float[_numCols];
             for (int c = 0; c < _numCols; c++) widths[c] = ColDp(c) * SheetUnits.PT_PER_DP;
-            return new SheetLayout.Grid(name, rows, widths, new List<CellRange>(_merges));
+            return new SheetLayout.Grid(name, rows, widths, new List<CellRange>(_merges), VisibleRowHeights(_rowH, _filter));
         }
 
         /// <summary>Halaman A4 untuk isi saat ini (dari tembolok bila isinya belum berubah).</summary>
@@ -202,9 +207,11 @@ namespace DepupOfficeDesktop.Forms
             if (MergeAt(e.RowIndex, e.ColumnIndex) is { } merge) { PaintMergedPart(e, merge, cur); return; }
             bool isCur = cur != null && cur.RowIndex == e.RowIndex && cur.ColumnIndex == e.ColumnIndex;
             var edges = EdgesOf(e.RowIndex, e.ColumnIndex, null);
-            if (!isCur && !HasEdges(edges)) return;   // sel biasa tanpa garis tepi: digambar DataGridView
+            bool filterBtn = IsFilterHeader(e.RowIndex, e.ColumnIndex);
+            if (!isCur && !HasEdges(edges) && !filterBtn) return;   // sel biasa tanpa garis tepi: digambar DataGridView
             e.Paint(e.CellBounds, DataGridViewPaintParts.All & ~DataGridViewPaintParts.Focus);
             if (HasEdges(edges)) PaintEdges(g, e.CellBounds, edges);
+            if (filterBtn) PaintFilterButton(g, e.CellBounds, e.ColumnIndex);
             if (!isCur) { e.Handled = true; return; }
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             var box = new Rectangle(e.CellBounds.X, e.CellBounds.Y, e.CellBounds.Width - 2, e.CellBounds.Height - 2);

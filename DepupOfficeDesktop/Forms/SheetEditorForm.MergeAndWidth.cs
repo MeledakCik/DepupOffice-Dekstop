@@ -99,7 +99,8 @@ namespace DepupOfficeDesktop.Forms
                 for (int c = rg.Left; c <= rg.Right; c++)
                     if (!rg.IsAnchor(r, c)) _matrix[r][c].ValStr = "";
             }
-            _matrix[rg.Top][rg.Left].Align = HAlign.CENTER;   // "Gabung & tengahkan" (Android)
+            _matrix[rg.Top][rg.Left].Align = HAlign.CENTER;   // "Gabung & tengahkan" (Android): mendatar dan tegak,
+            _matrix[rg.Top][rg.Left].VertAlign = VAlign.CENTER;   // agar judul beberapa baris juga di tengah di Excel
             _merges.Add(rg);
             _activeRow = rg.Top; _activeCol = rg.Left;
             MarkDirty();
@@ -129,7 +130,8 @@ namespace DepupOfficeDesktop.Forms
                 if (c >= _matrix[r].Count || MergeAt(r, c) != null) continue;
                 string t = DisplayValue(r, c);
                 if (t.Length == 0) continue;
-                var f = Theme.FontBody(10f, _matrix[r][c].FontStyle);
+                if (_matrix[r][c].Wrap) continue;   // teks terbungkus mengikuti lebar kolom, bukan sebaliknya
+                var f = CellFont(_matrix[r][c]);
                 widest = Math.Max(widest, TextRenderer.MeasureText(t, f, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width);
             }
             if (widest == 0) return SheetUnits.DEFAULT_COL_W;
@@ -192,6 +194,25 @@ namespace DepupOfficeDesktop.Forms
                 else _merges[i] = t;
             }
             foreach (var k in _colW.Keys.Where(c => c >= _numCols).ToList()) _colW.Remove(k);
+            foreach (var k in _rowH.Keys.Where(r => r >= rows).ToList()) _rowH.Remove(k);
+            if (_filter is { } f)
+            {
+                if (f.Range.Top >= rows || f.Range.Left >= _numCols) _filter = null;
+                else
+                {
+                    f.Range = new CellRange(f.Range.Top, f.Range.Left, Math.Min(f.Range.Bottom, rows - 1), Math.Min(f.Range.Right, _numCols - 1));
+                    f.Hidden.RemoveWhere(r => r >= rows);
+                    foreach (var k in f.Shown.Keys.Where(c => c > f.Range.Right).ToList()) f.Shown.Remove(k);
+                }
+            }
+        }
+
+        /// <summary>Tinggi baris untuk cetak / .xlsx: tinggi khusus, ditambah baris yang disembunyikan saringan (0).</summary>
+        private static Dictionary<int, float> VisibleRowHeights(Dictionary<int, float> rowH, SheetFilter? filter)
+        {
+            var d = new Dictionary<int, float>(rowH);
+            if (filter != null) foreach (var r in filter.Hidden) d[r] = 0f;
+            return d;
         }
 
         /// <summary>
@@ -217,12 +238,16 @@ namespace DepupOfficeDesktop.Forms
             string text = anchor == null ? "" : DisplayValue(m.Top, m.Left);
             if (text.Length > 0)
             {
-                var al = AlignOf(anchor!, m.Top, m.Left);
-                var hf = al == DataGridViewContentAlignment.MiddleRight ? TextFormatFlags.Right
-                    : al == DataGridViewContentAlignment.MiddleCenter ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left;
-                TextRenderer.DrawText(g, text, Theme.FontBody(10f, anchor!.FontStyle),
-                    Rectangle.Inflate(area, -Theme.S(4), 0), FormatInk(m.Top, m.Left) ?? Theme.PAPER_INK,
-                    hf | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                var al = AlignOf(anchor!, m.Top, m.Left, area.Height > _grid.RowTemplate.Height + 1);
+                var hf = al is DataGridViewContentAlignment.TopRight or DataGridViewContentAlignment.MiddleRight or DataGridViewContentAlignment.BottomRight ? TextFormatFlags.Right
+                    : al is DataGridViewContentAlignment.TopCenter or DataGridViewContentAlignment.MiddleCenter or DataGridViewContentAlignment.BottomCenter ? TextFormatFlags.HorizontalCenter
+                    : TextFormatFlags.Left;
+                var vf = al is DataGridViewContentAlignment.TopLeft or DataGridViewContentAlignment.TopCenter or DataGridViewContentAlignment.TopRight ? TextFormatFlags.Top
+                    : al is DataGridViewContentAlignment.BottomLeft or DataGridViewContentAlignment.BottomCenter or DataGridViewContentAlignment.BottomRight ? TextFormatFlags.Bottom
+                    : TextFormatFlags.VerticalCenter;
+                TextRenderer.DrawText(g, text, CellFont(anchor!),
+                    Rectangle.Inflate(area, -Theme.S(4), -Theme.S(2)), FormatInk(m.Top, m.Left) ?? (anchor!.FontColor.IsEmpty ? Theme.PAPER_INK : anchor.FontColor),
+                    hf | vf | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
             if (_currentGridlines)
                 using (var gp = new Pen(_grid.GridColor))
@@ -295,8 +320,14 @@ namespace DepupOfficeDesktop.Forms
                 if (show) { int px = DpToPx(dp); if (col.Width != px) col.Width = px; }
             }
             _grid.RowCount = ViewRows();
-            if (_activeRow < _grid.Rows.Count && _activeCol < _grid.Columns.Count)
+            // tinggi/tampak baris dulu (baris yang kembali tampak bisa jadi sel aktif), sel aktif tidak di baris tersembunyi,
+            // lalu baris tersembunyi yang tadi memuat sel aktif disembunyikan
+            ApplyRowHeights();
+            if (RowHidden(_activeRow)) _activeRow = VisibleRowNear(_activeRow);
+            if (_activeRow < _grid.Rows.Count && _activeCol < _grid.Columns.Count && _grid.Rows[_activeRow].Visible && _grid.Columns[_activeCol].Visible)
                 _grid.CurrentCell = _grid.Rows[_activeRow].Cells[_activeCol];
+            HidePendingRows();
+            ApplyFreeze();
             _grid.ResumeLayout(true);
             RefreshDocIfShown();
             _updatingUi = false;

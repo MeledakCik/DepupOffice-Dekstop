@@ -29,6 +29,9 @@ namespace DepupOfficeDesktop.Forms
             public int Cols = 4;
             public List<CellRange> Merges = new();
             public Dictionary<int, float> ColW = new();
+            public Dictionary<int, float> RowH = new();
+            public SheetFilter? Filter;
+            public int FreezeRows, FreezeCols;
             public int Row, Col;
             public List<Snapshot> Undo = new(), Redo = new();
         }
@@ -47,6 +50,13 @@ namespace DepupOfficeDesktop.Forms
         private (List<List<SheetCell>> Matrix, int Cols, List<CellRange> Merges, Dictionary<int, float> ColW) PageView(int i) =>
             i == _activePage ? (_matrix, _numCols, _merges, _colW) : (_pages[i].Matrix, _pages[i].Cols, _pages[i].Merges, _pages[i].ColW);
 
+        /// <summary>Tinggi baris khusus lembar ke-i (pt; 0 = disembunyikan).</summary>
+        private Dictionary<int, float> PageRowH(int i) => i == _activePage ? _rowH : _pages[i].RowH;
+        /// <summary>Saringan lembar ke-i (null = tanpa saringan).</summary>
+        private SheetFilter? PageFilter(int i) => i == _activePage ? _filter : _pages[i].Filter;
+        /// <summary>Baris / kolom beku lembar ke-i.</summary>
+        private (int Rows, int Cols) PageFreeze(int i) => i == _activePage ? (_freezeRows, _freezeCols) : (_pages[i].FreezeRows, _pages[i].FreezeCols);
+
         /// <summary>Simpan isi lembar aktif ke halamannya (sebelum pindah lembar).</summary>
         private void StashActive()
         {
@@ -55,6 +65,9 @@ namespace DepupOfficeDesktop.Forms
             p.Cols = _numCols;
             p.Merges = new List<CellRange>(_merges);
             p.ColW = new Dictionary<int, float>(_colW);
+            p.RowH = new Dictionary<int, float>(_rowH);
+            p.Filter = _filter?.Clone();
+            p.FreezeRows = _freezeRows; p.FreezeCols = _freezeCols;
             p.Row = _activeRow; p.Col = _activeCol;
             p.Undo = new List<Snapshot>(_undo);
             p.Redo = new List<Snapshot>(_redo);
@@ -70,11 +83,14 @@ namespace DepupOfficeDesktop.Forms
             if (_matrix.Count == 0) _matrix.Add(Enumerable.Range(0, _numCols).Select(_ => new SheetCell("")).ToList());
             _merges.Clear(); _merges.AddRange(p.Merges);
             _colW.Clear(); foreach (var kv in p.ColW) _colW[kv.Key] = kv.Value;
+            _rowH.Clear(); foreach (var kv in p.RowH) _rowH[kv.Key] = kv.Value;
+            _filter = p.Filter?.Clone();
+            _freezeRows = p.FreezeRows; _freezeCols = p.FreezeCols;
             _activeRow = Math.Max(0, p.Row);
             _activeCol = Math.Clamp(p.Col, 0, MaxColumns - 1);
             _undo.Clear(); _undo.AddRange(p.Undo);
             _redo.Clear(); _redo.AddRange(p.Redo);
-            p.Matrix = new(); p.Merges = new(); p.ColW = new(); p.Undo = new(); p.Redo = new();
+            p.Matrix = new(); p.Merges = new(); p.ColW = new(); p.RowH = new(); p.Filter = null; p.Undo = new(); p.Redo = new();
             _typingCell = null;
             SheetCell.Generation++;   // mesin rumus: isi lain, hasil tembolok dibuang
         }

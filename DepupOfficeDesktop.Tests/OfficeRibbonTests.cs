@@ -111,7 +111,7 @@ public sealed class OfficeRibbonTests
             form.Show();
             Application.DoEvents();
             var ribbon = UiRobot.All(form).OfType<OfficeRibbon>().Single();
-            Assert.Equal(new[] { "Beranda", "Sisipkan", "Rumus", "Tampilan" }, ribbon.Tabs);
+            Assert.Equal(new[] { "Beranda", "Sisipkan", "Rumus", "Data", "Tampilan" }, ribbon.Tabs);
             AssertAllTabsBuild(form);
         });
     }

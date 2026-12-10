@@ -106,7 +106,7 @@ namespace DepupOfficeDesktop.Forms
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Bacakan isi tabel", DepupIcons.Render("volume", Theme.S(18), Theme.TEXT),
                 (s, e) => VoiceReaderManager.ShowVoiceReaderDialog(this, SheetTitle(), GetReadableGridText()));
-            menu.Items.Add("Cetak spreadsheet", DepupIcons.Render("print", Theme.S(18), Theme.TEXT), (s, e) => PrintSheet());
+            menu.Items.Add("Cetak spreadsheet\tCtrl+P", DepupIcons.Render("print", Theme.S(18), Theme.TEXT), (s, e) => PrintSheet());
             menu.Closed += (s, e) => BeginInvoke(new Action(menu.Dispose));
             menu.Show(anchor, new Point(anchor.Width - menu.PreferredSize.Width, anchor.Height + Theme.S(4)));
         }
@@ -267,8 +267,13 @@ namespace DepupOfficeDesktop.Forms
                 Formulas = ExportFormulas(m, cols, engine),
                 ColWidths = widths,
                 Merges = new List<CellRange>(merges),
-                // gaya per sel (tebal/miring/garis bawah/coret/perataan/isi) seperti styleOf Android
+                // gaya per sel (huruf, perataan, isi, format angka, garis tepi) seperti styleOf Android
                 StyleOf = (r, c) => r < styleSnap.Length && c < styleSnap[r].Length ? styleSnap[r][c] : null,
+                RowHeights = VisibleRowHeights(PageRowH(i), PageFilter(i)),
+                FreezeRows = PageFreeze(i).Rows,
+                FreezeCols = PageFreeze(i).Cols,
+                AutoFilter = PageFilter(i)?.Range,
+                FilterShown = PageFilter(i)?.Shown.ToDictionary(kv => kv.Key, kv => (IReadOnlyCollection<string>)kv.Value.ToList()),
                 Hidden = _pages[i].Hidden
             };
         }

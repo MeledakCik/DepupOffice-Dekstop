@@ -45,6 +45,16 @@ namespace DepupOfficeDesktop.Forms
         public string? NumFmt { get; set; }
         /// <summary>Garis tepi per sisi (<see cref="SheetBorder"/>); 0 = tanpa garis.</summary>
         public int Border { get; set; }
+        /// <summary>Warna huruf; <see cref="Color.Empty"/> = otomatis (hitam).</summary>
+        public Color FontColor { get; set; } = Color.Empty;
+        /// <summary>Ukuran huruf (pt); 0 = ukuran bawaan buku kerja.</summary>
+        public float FontSize { get; set; }
+        /// <summary>Jenis huruf; null = huruf bawaan buku kerja.</summary>
+        public string? FontName { get; set; }
+        /// <summary>Teks terbungkus di dalam sel (baris ikut meninggi).</summary>
+        public bool Wrap { get; set; }
+        /// <summary><see cref="Core.VAlign"/>: otomatis / atas / tengah / bawah.</summary>
+        public int VertAlign { get; set; }
 
         public SheetCell(string valStr = "", bool isBold = false, Color? bgColor = null)
         {
@@ -53,20 +63,27 @@ namespace DepupOfficeDesktop.Forms
             BgColor = bgColor ?? Color.White;
         }
 
-        public SheetCell Clone() => new(_val, IsBold, BgColor) { IsItalic = IsItalic, IsUnderline = IsUnderline, IsStrike = IsStrike, Align = Align, KeptFormula = KeptFormula, NumFmt = NumFmt, Border = Border };
+        public SheetCell Clone() => new(_val, IsBold, BgColor)
+        {
+            IsItalic = IsItalic, IsUnderline = IsUnderline, IsStrike = IsStrike, Align = Align, KeptFormula = KeptFormula, NumFmt = NumFmt, Border = Border,
+            FontColor = FontColor, FontSize = FontSize, FontName = FontName, Wrap = Wrap, VertAlign = VertAlign
+        };
 
         public FontStyle FontStyle =>
             (IsBold ? FontStyle.Bold : 0) | (IsItalic ? FontStyle.Italic : 0) | (IsUnderline ? FontStyle.Underline : 0) | (IsStrike ? FontStyle.Strikeout : 0);
 
         /// <summary>Gaya untuk .xlsx; latar putih = tanpa isi.</summary>
         public SheetStyle Style => new(IsBold, IsItalic, IsUnderline, IsStrike, Align,
-            BgColor.A == 0 || BgColor.ToArgb() == Color.White.ToArgb() ? 0 : BgColor.ToArgb(), NumFmt, Border);
+            BgColor.A == 0 || BgColor.ToArgb() == Color.White.ToArgb() ? 0 : BgColor.ToArgb(), NumFmt, Border,
+            FontColor.IsEmpty || FontColor.A == 0 ? 0 : unchecked((int)0xFF000000) | FontColor.ToArgb(), FontSize, FontName, Wrap, VertAlign);
 
         public void ApplyStyle(SheetStyle st)
         {
             IsBold = st.Bold; IsItalic = st.Italic; IsUnderline = st.Underline; IsStrike = st.Strike; Align = st.Align;
             BgColor = st.Fill == 0 ? Color.White : Color.FromArgb(st.Fill);
             NumFmt = st.NumFmt; Border = st.Border;
+            FontColor = st.FontColor == 0 ? Color.Empty : Color.FromArgb(st.FontColor);
+            FontSize = st.FontSize; FontName = st.FontName; Wrap = st.Wrap; VertAlign = st.VertAlign;
         }
 
         /// <summary>Hapus format: semua gaya (juga format angka &amp; garis tepi) kembali bawaan, isi tetap.</summary>
@@ -111,6 +128,11 @@ namespace DepupOfficeDesktop.Forms
         private readonly List<CellRange> _merges = new();
         /// <summary>Lebar kolom khusus dalam dp, satuan Android (0 = disembunyikan); kolom lain selebar bawaan 96 dp.</summary>
         private readonly Dictionary<int, float> _colW = new();
+        /// <summary>Tinggi baris khusus dalam pt Excel (0 = disembunyikan); baris lain setinggi isinya.</summary>
+        private readonly Dictionary<int, float> _rowH = new();
+        /// <summary>Huruf bawaan buku kerja (sel tanpa jenis/ukuran sendiri); ditulis lagi apa adanya saat disimpan.</summary>
+        private string _bookFontName = "Calibri";
+        private float _bookFontSize = 11f;
 
         private int _activeRow = 0;
         private int _activeCol = 0;
@@ -118,7 +140,8 @@ namespace DepupOfficeDesktop.Forms
         private bool _dirty;
 
         // ---------------- Urungkan / Ulangi (Android 4.4: SheetModel undo) ----------------
-        private sealed record Snapshot(List<List<SheetCell>> Cells, int Cols, int Row, int Col, List<CellRange> Merges, Dictionary<int, float> ColW);
+        private sealed record Snapshot(List<List<SheetCell>> Cells, int Cols, int Row, int Col, List<CellRange> Merges, Dictionary<int, float> ColW,
+            Dictionary<int, float> RowH, SheetFilter? Filter);
         private const int MaxUndo = 100;
         private readonly List<Snapshot> _undo = new(), _redo = new();
         private (int, int)? _typingCell;
@@ -126,7 +149,7 @@ namespace DepupOfficeDesktop.Forms
 
         private Snapshot TakeSnapshot() => new(
             _matrix.Select(r => r.Select(c => c.Clone()).ToList()).ToList(), _numCols, _activeRow, _activeCol,
-            new List<CellRange>(_merges), new Dictionary<int, float>(_colW));
+            new List<CellRange>(_merges), new Dictionary<int, float>(_colW), new Dictionary<int, float>(_rowH), _filter?.Clone());
 
         private void Restore(Snapshot s)
         {
@@ -135,6 +158,8 @@ namespace DepupOfficeDesktop.Forms
             _numCols = s.Cols;
             _merges.Clear(); _merges.AddRange(s.Merges);
             _colW.Clear(); foreach (var kv in s.ColW) _colW[kv.Key] = kv.Value;
+            _rowH.Clear(); foreach (var kv in s.RowH) _rowH[kv.Key] = kv.Value;
+            _filter = s.Filter?.Clone();
             _activeRow = Math.Clamp(s.Row, 0, Math.Max(0, _matrix.Count - 1));
             _activeCol = Math.Clamp(s.Col, 0, Math.Max(0, _numCols - 1));
             _typingCell = null;
@@ -185,6 +210,7 @@ namespace DepupOfficeDesktop.Forms
             // simpan & pindah lembar berlaku juga saat menyunting sel (isian dikunci dulu) dan di Mode Dokumen
             if (keyData == (Keys.Control | Keys.S)) { Save(); return true; }
             if (keyData == (Keys.Control | Keys.Shift | Keys.S)) { SaveAs(); return true; }
+            if (keyData == (Keys.Control | Keys.P)) { PrintSheet(); return true; }
             if (keyData == (Keys.Control | Keys.PageDown)) { StepSheet(+1); return true; }
             if (keyData == (Keys.Control | Keys.PageUp)) { StepSheet(-1); return true; }
             if (keyData == (Keys.Shift | Keys.F11)) { AddSheet(); return true; }
@@ -255,7 +281,7 @@ namespace DepupOfficeDesktop.Forms
             SyncFormulaBar();
             RenderGrid();
             _recover = new AutoRecover(this, "xlsx", () => _dirty,
-                p => XlsxWriter.WriteBook(p, Enumerable.Range(0, _pages.Count).Select(ExportPage).ToList(), _activePage),
+                p => XlsxWriter.WriteBook(p, Enumerable.Range(0, _pages.Count).Select(ExportPage).ToList(), _activePage, _bookFontName, _bookFontSize),
                 e =>
                 {
                     e.OriginalPath = _savePath ?? _sourceFilePath;
@@ -295,6 +321,8 @@ namespace DepupOfficeDesktop.Forms
                     if (book.Sheets.Count == 0)
                         throw new InvalidDataException(book.Skipped.Count > 0 ? "Rentang spreadsheet terlalu besar untuk dibuka di editor." : "Spreadsheet tidak dapat dibaca.");
                     sheets = book.Sheets;
+                    _bookFontName = book.FontName;
+                    _bookFontSize = book.FontSize;
                     if (book.Skipped.Count > 0) _lossy.Add("lembar yang tidak bisa dibuka di editor: " + string.Join(", ", book.Skipped));
                     _lossy.AddRange(book.Unsupported);
                 }
@@ -317,11 +345,11 @@ namespace DepupOfficeDesktop.Forms
             {
                 case TEMPLATE_INVOICE:
                     LoadInvoiceTemplate();
-                    _newName = "Invoice_Kuitansi";
+                    _newName = "Invoice";
                     return;
                 case TEMPLATE_PRESENSI:
                     LoadPresensiTemplate();
-                    _newName = "Presensi_Daftar_Hadir";
+                    _newName = "Rekap kehadiran";
                     return;
                 case TEMPLATE_BLANK:
                     ResetLayout();
@@ -329,12 +357,12 @@ namespace DepupOfficeDesktop.Forms
                     _numCols = 4;
                     for (int r = 0; r < 8; r++)
                         _matrix.Add(Enumerable.Range(0, _numCols).Select(_ => new SheetCell("")).ToList());
-                    _newName = "Spreadsheet_Baru";
+                    _newName = "Spreadsheet baru";
                     return;
             }
 
             SeedDefaultMatrix();
-            _newName = "Laporan_Keuangan_Depup";
+            _newName = "Laporan keuangan";
         }
 
         /// <summary>
@@ -353,11 +381,23 @@ namespace DepupOfficeDesktop.Forms
             foreach (var row in _matrix) while (row.Count < _numCols) row.Add(new SheetCell(""));
             foreach (var ((kr, kc), f) in sheet.KeptFormulas)
                 if (kr < _matrix.Count && kc < _matrix[kr].Count) _matrix[kr][kc].KeptFormula = f;
+            foreach (var kv in sheet.RowH)
+                if (kv.Key < _matrix.Count) _rowH[kv.Key] = kv.Value;
+            // saringan & panel beku dari berkas: baris yang tersaring di Excel tetap tersaring
+            if (sheet.FilterRange is { } fr && fr.Top < _matrix.Count)
+                _filter = new SheetFilter
+                {
+                    Range = fr with { Bottom = Math.Min(fr.Bottom, _matrix.Count - 1) },
+                    Shown = sheet.FilterShown.ToDictionary(kv => kv.Key, kv => new HashSet<string>(kv.Value, StringComparer.OrdinalIgnoreCase)),
+                    Hidden = new HashSet<int>(sheet.FilterHidden.Where(r => r < _matrix.Count))
+                };
+            _freezeRows = sheet.FreezeRows;
+            _freezeCols = sheet.FreezeCols;
             _activeRow = _activeCol = 0;
         }
 
         /// <summary>Lembar baru/templat: tanpa sel gabungan, lebar kolom bawaan.</summary>
-        private void ResetLayout() { _merges.Clear(); _colW.Clear(); }
+        private void ResetLayout() { _merges.Clear(); _colW.Clear(); _rowH.Clear(); _filter = null; _freezeRows = _freezeCols = 0; }
 
         private void FillMatrix(List<List<string>> rows, HashSet<int> boldRows)
         {
@@ -391,7 +431,7 @@ namespace DepupOfficeDesktop.Forms
             _numCols = 4;
             string[][] defaultRows =
             {
-                new[] { "Produk/Item", "Qty", "Harga Satuan", "Total" },
+                new[] { "Produk", "Jumlah", "Harga Satuan", "Total" },
                 new[] { "Depup Cloud Pro", "12", "120000", "=B2*C2" },
                 new[] { "Lisensi PDF OCR", "8", "250000", "=B3*C3" },
                 new[] { "Add-on e-Meterai", "15", "12500", "=B4*C4" },
@@ -456,7 +496,7 @@ namespace DepupOfficeDesktop.Forms
             _undoBtn = topBar.AddQuick("undo", "Urungkan (Ctrl+Z)", Undo);
             _redoBtn = topBar.AddQuick("redo", "Ulangi (Ctrl+Y)", Redo);
             topBar.AddQuick("more", "Opsi lain", () => ShowMoreMenu(_redoBtn!));
-            topBar.AddAction("Cetak", "Cetak spreadsheet", false, PrintSheet);
+            topBar.AddAction("Cetak", "Cetak spreadsheet (Ctrl+P)", false, PrintSheet);
             var btnSave = topBar.AddAction("Simpan", "Simpan buku kerja (Ctrl+S)", true, () => Save());
             btnSave.AccessibleName = "Simpan buku kerja";
             UpdateTitle();
@@ -521,6 +561,7 @@ namespace DepupOfficeDesktop.Forms
                 EnsureCell(_activeRow, _activeCol);
                 _matrix[_activeRow][_activeCol].ValStr = CellInput(_matrix[_activeRow][_activeCol], _formulaEt.Text);
                 MarkDirty();
+                RefreshRowHeight(_activeRow);
                 _grid.Invalidate();
             };
             formulaBar.Controls.Add(cap);
@@ -557,7 +598,7 @@ namespace DepupOfficeDesktop.Forms
                 SelectionMode = DataGridViewSelectionMode.CellSelect,
                 MultiSelect = true,      // rentang untuk Gabung Sel / Lebar Kolom
                 AllowUserToResizeColumns = true,
-                AllowUserToResizeRows = false,
+                AllowUserToResizeRows = true,   // seret batas bawah nomor baris = tinggi baris khusus
                 Font = Theme.FontBody(10f)
             };
             _grid.RowTemplate.Height = Theme.S(32);
@@ -587,11 +628,46 @@ namespace DepupOfficeDesktop.Forms
                 e.CellStyle!.BackColor = cell.BgColor;
                 // satu sel: seleksi = bingkai hijau saja (Android); rentang: rona hijau tipis di atas latar sel, isi tetap terbaca
                 e.CellStyle.SelectionBackColor = _multiSel ? TintTeal(cell.BgColor) : cell.BgColor;
-                var ink = FormatInk(e.RowIndex, e.ColumnIndex) ?? Theme.PAPER_INK;   // [Red] dsb. dari format angka
+                // [Red] dsb. dari format angka mengalahkan warna huruf sel (seperti Excel)
+                var ink = FormatInk(e.RowIndex, e.ColumnIndex) ?? (cell.FontColor.IsEmpty ? Theme.PAPER_INK : cell.FontColor);
                 e.CellStyle.SelectionForeColor = ink;
                 e.CellStyle.ForeColor = ink;
-                e.CellStyle.Font = Theme.FontBody(10f, cell.FontStyle);
+                e.CellStyle.Font = CellFont(cell);
                 e.CellStyle.Alignment = AlignOf(cell, e.RowIndex, e.ColumnIndex);
+                e.CellStyle.WrapMode = cell.Wrap ? DataGridViewTriState.True : DataGridViewTriState.False;
+            };
+            _grid.RowHeightChanged += (s, e) =>
+            {
+                // tinggi baris diseret pemakai (tinggi yang dipasang editor sendiri diabaikan)
+                if (_updatingUi || _applyingRows || e.Row.Index < 0) return;
+                int r = e.Row.Index;
+                float pt = Math.Clamp(PxToPt(e.Row.Height), 1f, 409f);
+                if (_rowH.TryGetValue(r, out float old) && Math.Abs(old - pt) < 0.3f) return;
+                PushUndo();
+                EnsureCell(r, 0);
+                _rowH[r] = pt;
+                _rowPx[r] = e.Row.Height;
+                MarkDirty();
+                _grid.Invalidate();
+            };
+            _grid.CellMouseClick += (s, e) =>
+            {
+                // tombol ▾ saringan di sel judul tabel
+                if (e.Button != MouseButtons.Left || !IsFilterHeader(e.RowIndex, e.ColumnIndex)) return;
+                var cell = _grid.GetCellDisplayRectangle(e.ColumnIndex, e.RowIndex, false);
+                var btn = FilterButtonRect(new Rectangle(0, 0, cell.Width, cell.Height));
+                if (!btn.Contains(e.Location)) return;
+                ShowFilterMenu(e.ColumnIndex, _grid.RectangleToScreen(cell));
+            };
+            _grid.RowDividerDoubleClick += (s, e) =>
+            {
+                // klik dua kali batas nomor baris: tinggi kembali mengikuti isi (seperti Excel)
+                e.Handled = true;
+                if (e.RowIndex < 0 || !_rowH.ContainsKey(e.RowIndex)) return;
+                PushUndo();
+                _rowH.Remove(e.RowIndex);
+                MarkDirty();
+                RenderGrid();
             };
             _grid.SelectionChanged += (s, e) =>
             {
@@ -609,6 +685,7 @@ namespace DepupOfficeDesktop.Forms
                 PushUndo();                       // keadaan sebelum seret (model belum berubah)
                 SetColDp(c, dp);
                 MarkDirty();
+                ApplyRowHeights();                // teks terbungkus menyesuaikan lebar baru
                 _grid.Invalidate();
             };
             _grid.ColumnDividerDoubleClick += (s, e) =>
@@ -651,7 +728,7 @@ namespace DepupOfficeDesktop.Forms
                 _matrix[e.RowIndex][e.ColumnIndex].ValStr = CellInput(_matrix[e.RowIndex][e.ColumnIndex], pushed);
                 MarkDirty();
             };
-            _grid.CellEndEdit += (s, e) => { SyncFormulaBar(); _grid.Invalidate(); };
+            _grid.CellEndEdit += (s, e) => { SyncFormulaBar(); if (e.RowIndex >= 0) RefreshRowHeight(e.RowIndex); _grid.Invalidate(); };
             _grid.EditingControlShowing += (s, e) =>
             {
                 if (e.Control is TextBox editor && _grid.CurrentCell is { } cell)

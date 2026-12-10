@@ -588,7 +588,7 @@ namespace DepupOfficeDesktop.Core.Office
 
         private static string FmtCode(Ctx c, int id) => c.NumFmts.TryGetValue(id, out var v) ? v : NumFmt.BuiltIn(id) ?? "General";
 
-        private static readonly int[] DEFAULT_INDEXED =
+        internal static readonly int[] DEFAULT_INDEXED =
         {
             0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, 0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00,
             0xFF00FF, 0x00FFFF, 0x800000, 0x008000, 0x000080, 0x808000, 0x800080, 0x008080, 0xC0C0C0, 0x808080, 0x9999FF, 0x993366, 0xFFFFCC, 0xCCFFFF,

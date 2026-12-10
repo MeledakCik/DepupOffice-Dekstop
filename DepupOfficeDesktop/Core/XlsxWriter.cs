@@ -29,6 +29,15 @@ namespace DepupOfficeDesktop.Core
             public IReadOnlyDictionary<int, float>? ColWidths { get; init; }
             public IReadOnlyList<CellRange>? Merges { get; init; }
             public Func<int, int, SheetStyle?>? StyleOf { get; init; }
+            /// <summary>Tinggi baris khusus (pt); 0 = baris disembunyikan. Baris lain setinggi isinya (pas otomatis Excel).</summary>
+            public IReadOnlyDictionary<int, float>? RowHeights { get; init; }
+            /// <summary>Baris / kolom beku di kiri-atas (freeze panes).</summary>
+            public int FreezeRows { get; init; }
+            public int FreezeCols { get; init; }
+            /// <summary>Rentang saringan otomatis (baris pertama = judul kolom); baris yang disaring ditulis tersembunyi lewat RowHeights.</summary>
+            public CellRange? AutoFilter { get; init; }
+            /// <summary>Nilai yang ditampilkan per kolom (indeks kolom lembar; "" = sel kosong).</summary>
+            public IReadOnlyDictionary<int, IReadOnlyCollection<string>>? FilterShown { get; init; }
             public bool Hidden { get; init; }
         }
 
@@ -54,8 +63,9 @@ namespace DepupOfficeDesktop.Core
         /// Tulis buku kerja dengan lembar sesuai urutan <paramref name="sheets"/>. Nama lembar dirapikan seperti aturan Excel
         /// (maks. 31 karakter, tanpa []:*?/\, unik). <paramref name="activeSheet"/> = tab yang terbuka saat berkas dibuka.
         /// Excel menghitung ulang semua rumus saat membuka berkas (hasil tersimpan bisa usang setelah isi disunting).
+        /// <paramref name="fontName"/>/<paramref name="fontSize"/> = huruf bawaan buku kerja (null/0 = Calibri 11).
         /// </summary>
-        public static void WriteBook(string outPath, IReadOnlyList<SheetOut> sheets, int activeSheet = 0)
+        public static void WriteBook(string outPath, IReadOnlyList<SheetOut> sheets, int activeSheet = 0, string? fontName = null, float fontSize = 0f)
         {
             if (sheets.Count == 0) throw new ArgumentException("Buku kerja harus berisi minimal satu lembar.", nameof(sheets));
             var names = SheetNames(sheets.Select(x => x.Name).ToList());
@@ -65,14 +75,14 @@ namespace DepupOfficeDesktop.Core
             if (activeSheet < 0 || activeSheet >= sheets.Count || hidden[activeSheet]) activeSheet = Array.IndexOf(hidden, false);
 
             // lembar disusun dulu: gaya (font/isi/xf) dikumpulkan sesuai kebutuhan, lalu styles.xml
-            var styles = new StyleBook();
+            var styles = new StyleBook(string.IsNullOrWhiteSpace(fontName) ? "Calibri" : fontName.Trim(), fontSize > 0 ? fontSize : 11f);
             var sheetXml = new string[sheets.Count];
             for (int i = 0; i < sheets.Count; i++)
             {
                 var sh = sheets[i];
                 int maxCols = sh.Rows.Count > 0 ? sh.Rows.Max(r => r.Count) : 0;
                 int cols = Math.Max(1, sh.ColumnCount > 0 ? sh.ColumnCount : maxCols);
-                sheetXml[i] = Worksheet(sh.Rows, sh.BoldRows ?? new HashSet<int> { 0 }, cols, sh.Formulas, sh.ColWidths, sh.Merges, sh.StyleOf, styles, i == activeSheet);
+                sheetXml[i] = Worksheet(sh.Rows, sh.BoldRows ?? new HashSet<int> { 0 }, cols, sh.Formulas, sh.ColWidths, sh.Merges, sh.StyleOf, styles, i == activeSheet, sh);
             }
 
             using var fs = new FileStream(outPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
@@ -88,7 +98,7 @@ namespace DepupOfficeDesktop.Core
 
             Put("[Content_Types].xml", ContentTypes(sheets.Count));
             Put("_rels/.rels", RootRels());
-            Put("xl/workbook.xml", Workbook(names, hidden, activeSheet));
+            Put("xl/workbook.xml", Workbook(names, hidden, activeSheet, sheets.Select(x => x.AutoFilter).ToList()));
             Put("xl/_rels/workbook.xml.rels", WorkbookRels(sheets.Count));
             Put("xl/styles.xml", styles.Xml());
             for (int i = 0; i < sheets.Count; i++)
@@ -144,7 +154,7 @@ namespace DepupOfficeDesktop.Core
             "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>" +
             "</Relationships>";
 
-        private static string Workbook(IReadOnlyList<string> names, bool[] hidden, int activeSheet)
+        private static string Workbook(IReadOnlyList<string> names, bool[] hidden, int activeSheet, IReadOnlyList<CellRange?>? filters = null)
         {
             var sb = new StringBuilder(XML);
             sb.Append("<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" ")
@@ -153,8 +163,20 @@ namespace DepupOfficeDesktop.Core
             sb.Append("<sheets>");
             for (int i = 0; i < names.Count; i++)
                 sb.Append($"<sheet name=\"{Esc(names[i])}\" sheetId=\"{i + 1}\"{(hidden[i] ? " state=\"hidden\"" : "")} r:id=\"rId{i + 1}\"/>");
+            sb.Append("</sheets>");
+            // nama tersembunyi rentang saringan, seperti yang dibuat Excel sendiri untuk tiap lembar bersaringan
+            if (filters != null && filters.Any(f => f != null))
+            {
+                sb.Append("<definedNames>");
+                for (int i = 0; i < filters.Count && i < names.Count; i++)
+                    if (filters[i] is { } f)
+                        sb.Append($"<definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"{i}\" hidden=\"1\">")
+                          .Append(Esc($"'{names[i].Replace("'", "''")}'!${ColumnName(f.Left)}${f.Top + 1}:${ColumnName(f.Right)}${f.Bottom + 1}"))
+                          .Append("</definedName>");
+                sb.Append("</definedNames>");
+            }
             // hasil tersimpan dihitung editor DepUp (atau usang untuk rumus yang tidak dihitungnya): Excel menghitung ulang
-            sb.Append("</sheets><calcPr calcId=\"0\" fullCalcOnLoad=\"1\"/></workbook>");
+            sb.Append("<calcPr calcId=\"0\" fullCalcOnLoad=\"1\"/></workbook>");
             return sb.ToString();
         }
 
@@ -183,10 +205,14 @@ namespace DepupOfficeDesktop.Core
                 ["# ?/?"] = 12, ["# ??/??"] = 13, ["mm:ss"] = 45, ["[h]:mm:ss"] = 46, ["mmss.0"] = 47, ["##0.0E+0"] = 48, ["@"] = 49
             };
 
-            public StyleBook()
+            private readonly string _fontName;
+            private readonly float _fontSize;
+
+            public StyleBook(string fontName, float fontSize)
             {
-                Font("<sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/>");
-                Font("<b/><sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/>");
+                _fontName = fontName; _fontSize = fontSize;
+                Font(FontXml(SheetStyle.Default));
+                Font(FontXml(new SheetStyle(Bold: true)));
                 Fill("<patternFill patternType=\"none\"/>");
                 Fill("<patternFill patternType=\"gray125\"/>");
                 Border("<left/><right/><top/><bottom/><diagonal/>");
@@ -219,21 +245,33 @@ namespace DepupOfficeDesktop.Core
                 return Side("left", SheetBorder.LEFT) + Side("right", SheetBorder.RIGHT) + Side("top", SheetBorder.TOP) + Side("bottom", SheetBorder.BOTTOM) + "<diagonal/>";
             }
 
-            /// <summary>Indeks xf untuk gaya sel (0 = bawaan).</summary>
-            public int Of(SheetStyle st)
+            /// <summary>Isi &lt;font&gt;: gaya huruf, ukuran, warna (otomatis = tema teks), jenis (bawaan = huruf buku kerja).</summary>
+            private string FontXml(SheetStyle st)
             {
-                if (st.IsDefault) return 0;
-                if (_styleIdx.TryGetValue(st, out int known)) return known;
                 var f = new StringBuilder();
                 if (st.Bold) f.Append("<b/>");
                 if (st.Italic) f.Append("<i/>");
                 if (st.Strike) f.Append("<strike/>");
                 if (st.Underline) f.Append("<u/>");
-                f.Append("<sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/>");
-                int fontId = Font(f.ToString());
+                float size = st.FontSize > 0 ? st.FontSize : _fontSize;
+                f.Append($"<sz val=\"{size.ToString("0.##", CultureInfo.InvariantCulture)}\"/>");
+                f.Append(st.FontColor != 0 ? $"<color rgb=\"FF{st.FontColor & 0xFFFFFF:X6}\"/>" : "<color theme=\"1\"/>");
+                f.Append($"<name val=\"{Esc(st.FontName ?? _fontName)}\"/>");
+                if (st.FontName == null) f.Append("<family val=\"2\"/>");
+                return f.ToString();
+            }
+
+            /// <summary>Indeks xf untuk gaya sel (0 = bawaan).</summary>
+            public int Of(SheetStyle st)
+            {
+                if (st.IsDefault) return 0;
+                if (_styleIdx.TryGetValue(st, out int known)) return known;
+                int fontId = Font(FontXml(st));
                 int fillId = st.Fill != 0 ? Fill($"<patternFill patternType=\"solid\"><fgColor rgb=\"FF{st.Fill & 0xFFFFFF:X6}\"/><bgColor indexed=\"64\"/></patternFill>") : 0;
                 string? h = st.Align switch { HAlign.LEFT => "left", HAlign.CENTER => "center", HAlign.RIGHT => "right", _ => null };
-                string align = h != null ? $"<alignment horizontal=\"{h}\" vertical=\"center\"/>" : "";
+                string? v = st.VertAlign switch { VAlign.TOP => "top", VAlign.CENTER => "center", VAlign.BOTTOM => "bottom", _ => null };
+                string attrs = (h != null ? $" horizontal=\"{h}\"" : "") + (v != null ? $" vertical=\"{v}\"" : "") + (st.Wrap ? " wrapText=\"1\"" : "");
+                string align = attrs.Length > 0 ? $"<alignment{attrs}/>" : "";
                 int numFmtId = NumFmtId(st.NumFmt);
                 int borderId = st.Border != 0 ? Border(BorderXml(st.Border)) : 0;
                 int xf = Xf($"<xf numFmtId=\"{numFmtId}\" fontId=\"{fontId}\" fillId=\"{fillId}\" borderId=\"{borderId}\" xfId=\"0\"" +
@@ -259,15 +297,29 @@ namespace DepupOfficeDesktop.Core
         private static string Worksheet(IReadOnlyList<IReadOnlyList<string>> rows, ISet<int> boldRows, int cols,
             IReadOnlyDictionary<(int Row, int Column), (string Expression, object? Value)>? formulas,
             IReadOnlyDictionary<int, float>? colWidths, IReadOnlyList<CellRange>? merges,
-            Func<int, int, SheetStyle?>? styleOf, StyleBook styles, bool selected = false)
+            Func<int, int, SheetStyle?>? styleOf, StyleBook styles, bool selected = false, SheetOut? sh = null)
         {
+            var rowHeights = sh?.RowHeights;
             var anchors = new HashSet<(int, int)>();
             if (merges != null) foreach (var m in merges) if (!m.IsSingle) anchors.Add((m.Top, m.Left));
             var sb = new StringBuilder();
             sb.Append(XML).Append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
             if (rows.Count > 0)
                 sb.Append($"<dimension ref=\"A1:{ColumnName(cols - 1)}{rows.Count}\"/>");
-            if (selected) sb.Append("<sheetViews><sheetView tabSelected=\"1\" workbookViewId=\"0\"/></sheetViews>");
+            int fr = Math.Max(0, sh?.FreezeRows ?? 0), fc = Math.Max(0, sh?.FreezeCols ?? 0);
+            if (selected || fr > 0 || fc > 0)
+            {
+                sb.Append("<sheetViews><sheetView").Append(selected ? " tabSelected=\"1\"" : "").Append(" workbookViewId=\"0\"");
+                if (fr > 0 || fc > 0)
+                {
+                    // panel beku: sel kiri-atas bagian yang bergulir, panel aktif sesuai arah pembekuan
+                    string pane = fr > 0 && fc > 0 ? "bottomRight" : fr > 0 ? "bottomLeft" : "topRight";
+                    sb.Append("><pane").Append(fc > 0 ? $" xSplit=\"{fc}\"" : "").Append(fr > 0 ? $" ySplit=\"{fr}\"" : "")
+                      .Append($" topLeftCell=\"{ColumnName(fc)}{fr + 1}\" activePane=\"{pane}\" state=\"frozen\"/>")
+                      .Append($"<selection pane=\"{pane}\"/></sheetView></sheetViews>");
+                }
+                else sb.Append("/></sheetViews>");
+            }
 
             sb.Append("<cols>");
             if (colWidths != null)
@@ -295,7 +347,11 @@ namespace DepupOfficeDesktop.Core
             for (int r = 0; r < rows.Count; r++)
             {
                 var row = rows[r];
-                sb.Append($"<row r=\"{r + 1}\">");
+                // tinggi khusus / tersembunyi (Excel menghitung sendiri tinggi baris lain dari huruf dan teks terbungkus)
+                string rowAttr = rowHeights != null && rowHeights.TryGetValue(r, out float rh)
+                    ? rh <= 0f ? " hidden=\"1\"" : $" ht=\"{TrimNumber(Math.Round(Math.Min(rh, 409f) * 4) / 4)}\" customHeight=\"1\""
+                    : "";
+                sb.Append($"<row r=\"{r + 1}\"{rowAttr}>");
                 bool bold = boldRows.Contains(r);
                 for (int c = 0; c < cols; c++)
                 {
@@ -338,6 +394,24 @@ namespace DepupOfficeDesktop.Core
                 sb.Append("</row>");
             }
             sb.Append("</sheetData>");
+            // saringan otomatis (urutan skema: sesudah sheetData, sebelum mergeCells)
+            if (sh?.AutoFilter is { } af)
+            {
+                sb.Append($"<autoFilter ref=\"{af.Ref()}\"");
+                var crit = sh.FilterShown?.Where(kv => kv.Key >= af.Left && kv.Key <= af.Right && kv.Value.Count > 0).OrderBy(kv => kv.Key).ToList();
+                if (crit is { Count: > 0 })
+                {
+                    sb.Append('>');
+                    foreach (var (col, vals) in crit)
+                    {
+                        sb.Append($"<filterColumn colId=\"{col - af.Left}\"><filters{(vals.Contains("") ? " blank=\"1\"" : "")}>");
+                        foreach (var v in vals.Where(v => v.Length > 0)) sb.Append($"<filter val=\"{Esc(v)}\"/>");
+                        sb.Append("</filters></filterColumn>");
+                    }
+                    sb.Append("</autoFilter>");
+                }
+                else sb.Append("/>");
+            }
             var ms = merges?.Where(m => !m.IsSingle).ToList();
             if (ms is { Count: > 0 })
             {
