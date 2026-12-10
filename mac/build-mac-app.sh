@@ -75,7 +75,14 @@ if [ "${DMG:-0}" = "1" ]; then
   ln -s /Applications "$DMGDIR/Applications"
   DMGFILE="$OUT/DepupOffice-v$VERSION-macos-$ARCHNAME.dmg"
   rm -f "$DMGFILE"
-  hdiutil create -volname "Depup Office" -srcfolder "$DMGDIR" -ov -format UDZO "$DMGFILE" >/dev/null
+  # hdiutil di runner macOS kadang gagal "Resource busy" (volume sesaat dipakai proses sistem): coba lagi
+  for attempt in 1 2 3 4 5; do
+    if hdiutil create -volname "Depup Office" -srcfolder "$DMGDIR" -ov -format UDZO "$DMGFILE" >/dev/null; then break; fi
+    if [ "$attempt" -eq 5 ]; then echo "❌ hdiutil gagal 5 kali" >&2; exit 1; fi
+    echo "   hdiutil sibuk, coba lagi ($attempt/5)…"
+    rm -f "$DMGFILE"
+    sleep $((attempt * 5))
+  done
   echo "✅ DMG: $DMGFILE"
 else
   echo "   Seret ke folder Applications bila ingin dipasang."
