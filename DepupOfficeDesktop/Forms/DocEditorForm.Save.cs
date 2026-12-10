@@ -69,15 +69,25 @@ namespace DepupOfficeDesktop.Forms
             finally { Cursor = Cursors.Default; }
         }
 
-        private void PreviewDoc()
+        private void PreviewDoc() => ShowPreview(print: false);
+
+        /// <summary>Ctrl+P: pratinjau dibuka dengan lembar cetak langsung tampil (seperti Cetak di Microsoft Word).</summary>
+        private void PrintDoc() => ShowPreview(print: true);
+
+        /// <summary>
+        /// Pratinjau cetak &amp; ekspor PDF. Dokumen ditulis ke salinan sementara, lalu dibuka di Pembaca mode pratinjau:
+        /// judul dan nama PDF mengikuti nama dokumen, tanpa Edit/Ubah nama (suntingan di salinan itu tidak sampai ke dokumen ini).
+        /// </summary>
+        private void ShowPreview(bool print)
         {
             try
             {
                 var dir = Path.Combine(Path.GetTempPath(), "DepupOffice", "word_preview");
                 Directory.CreateDirectory(dir);
-                var tmp = Path.Combine(dir, Path.GetFileNameWithoutExtension(_displayName) + "_pratinjau.docx");
+                string name = Path.GetFileNameWithoutExtension(_displayName);
+                var tmp = Path.Combine(dir, name + "_pratinjau.docx");
                 _doc.Save(tmp);
-                using var v = new ViewerForm(tmp);
+                using var v = new ViewerForm(tmp, new ViewerOptions { DisplayName = name + ".docx", Preview = true, PrintOnOpen = print });
                 v.ShowDialog(this);
             }
             catch (Exception ex) { Msg.Show(this, "Pratinjau gagal: " + ex.Message, "Editor Word", MessageBoxButtons.OK, MessageBoxIcon.Warning); }

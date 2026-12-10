@@ -65,7 +65,7 @@ namespace DepupOfficeDesktop.Forms
                     P("Sebagai bahan pertimbangan, saya lampirkan Curriculum Vitae, fotokopi ijazah, transkrip nilai, dan dokumen pendukung lainnya. Besar harapan saya untuk dapat diberikan kesempatan wawancara.", align: 3);
                     P("Demikian surat lamaran ini saya buat dengan sebenar-benarnya. Atas perhatian dan kesempatan yang diberikan, saya ucapkan terima kasih.", align: 3);
                     P("Hormat saya,\n\n\n\n(Nama Lengkap)", indent: half);
-                    _displayName = "Surat Lamaran Kerja.docx";
+                    _displayName = "Surat lamaran kerja";
                     break;
                 case TEMPLATE_CV:
                     P("Curriculum Vitae", StdStyle.Title);
@@ -84,7 +84,7 @@ namespace DepupOfficeDesktop.Forms
                     var skills = new[] { "Microsoft Office & Administrasi Dokumen", "Analisis Data & Pelaporan", "Komunikasi & Manajemen Proyek" };
                     for (int i = 0; i < skills.Length; i++)   // poin rapat; jarak paragraf biasa hanya setelah poin terakhir
                         _doc.Body.Add(EPara.Blank(tpl, new ParaFmt(NumId: bul, Ilvl: 0, After: i < skills.Length - 1 ? 0 : null), null, skills[i]));
-                    _displayName = "Curriculum Vitae.docx";
+                    _displayName = "Curriculum vitae";
                     break;
                 case TEMPLATE_IZIN:
                     P($"(Kota), {Today()}", indent: half);
@@ -96,7 +96,7 @@ namespace DepupOfficeDesktop.Forms
                     P("Dengan ini memohon izin tidak dapat mengikuti kegiatan belajar / bekerja pada hari (Hari), tanggal (Tanggal), dikarenakan (alasan, misalnya: sakit / keperluan keluarga yang tidak dapat ditinggalkan).", align: 3);
                     P("Demikian surat izin ini saya sampaikan. Atas perhatian dan izin yang diberikan, saya ucapkan terima kasih.", align: 3);
                     P("Hormat saya,\n\n\n\n(Nama Lengkap)", indent: half);
-                    _displayName = "Surat Izin.docx";
+                    _displayName = "Surat izin";
                     break;
                 case TEMPLATE_KET_RTRW:
                     Kop("RUKUN TETANGGA (RT) 00X / RUKUN WARGA (RW) 00X", "Kelurahan (Nama) · Kecamatan (Nama) · Kota/Kabupaten (Nama)");
@@ -108,7 +108,7 @@ namespace DepupOfficeDesktop.Forms
                     P("Adalah benar warga kami yang berdomisili di alamat tersebut di atas. Surat keterangan ini dibuat untuk keperluan (keperluan, misalnya: pengurusan KTP / KK / SKCK / domisili usaha).", align: 3);
                     P("Demikian surat keterangan ini dibuat dengan sebenarnya untuk dapat dipergunakan sebagaimana mestinya.", align: 3);
                     SignTable("Ketua RW 00X", "Ketua RT 00X", dated: true, leftLead: "Mengetahui,");
-                    _displayName = "Surat Keterangan RT-RW.docx";
+                    _displayName = "Surat keterangan RT-RW";
                     break;
                 case TEMPLATE_UNDANGAN:
                     Kop("(NAMA ORGANISASI, misalnya KARANG TARUNA ...)", "Sekretariat: (Alamat) · Telp: (Nomor)");
@@ -121,7 +121,7 @@ namespace DepupOfficeDesktop.Forms
                         ("Acara", "1. (Agenda pertama)\n2. (Agenda kedua)\n3. Lain-lain"));
                     P("Mengingat pentingnya acara tersebut, kami mengharapkan kehadiran Saudara/i tepat waktu. Atas perhatian dan kehadirannya, kami ucapkan terima kasih.", align: 3);
                     SignTable("Ketua", "Sekretaris");
-                    _displayName = "Undangan Rapat.docx";
+                    _displayName = "Undangan rapat";
                     break;
                 case TEMPLATE_NOTULEN:
                     P("Notulen Rapat", StdStyle.Title);
@@ -138,14 +138,14 @@ namespace DepupOfficeDesktop.Forms
                     GridTable(new[] { "No", "Kegiatan", "Penanggung Jawab", "Batas Waktu" }, 4, new[] { 1, 5, 3, 3 }, numbered: true);
                     P("Rapat ditutup pada pukul (Jam) WIB.");
                     SignTable("Pimpinan Rapat", "Notulis", dated: true);
-                    _displayName = "Notulen Rapat.docx";
+                    _displayName = "Notulen rapat";
                     break;
                 case TEMPLATE_HADIR:
                     P("Daftar Hadir", StdStyle.Title);
                     Fields(("Kegiatan", "(Nama Kegiatan / Rapat)"), ("Hari / Tanggal", "(Hari, Tanggal)"), ("Tempat", "(Lokasi)"));
                     GridTable(new[] { "No", "Nama", "Jabatan / Alamat", "No. HP", "Tanda tangan" }, 20, new[] { 1, 5, 4, 3, 3 }, numbered: true);
                     P($"(Kota), {Today()}\nMengetahui,\nKetua\n\n\n\n(Nama Lengkap)", indent: half);
-                    _displayName = "Daftar Hadir.docx";
+                    _displayName = "Daftar hadir";
                     break;
                 case TEMPLATE_PROPOSAL:
                     P("Proposal Kegiatan", StdStyle.Title);
@@ -170,7 +170,7 @@ namespace DepupOfficeDesktop.Forms
                     P("Demikian proposal ini kami susun. Besar harapan kami atas dukungan dan partisipasi Bapak/Ibu demi terlaksananya kegiatan ini. Atas perhatian dan bantuannya, kami ucapkan terima kasih.", align: 3);
                     SignTable("Ketua Pelaksana", "Sekretaris", dated: true);
                     P("Mengetahui,\n(Ketua Organisasi / Lurah / Kepala Desa)\n\n\n\n(Nama Lengkap)", align: 1);
-                    _displayName = "Proposal Kegiatan.docx";
+                    _displayName = "Proposal kegiatan";
                     break;
                 default:
                     P("");

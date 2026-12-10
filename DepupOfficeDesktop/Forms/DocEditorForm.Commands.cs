@@ -252,8 +252,10 @@ namespace DepupOfficeDesktop.Forms
             using var dlg = new Form { Text = "Sisipkan tabel", ClientSize = new Size(Theme.S(300), Theme.S(150)), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, BackColor = Theme.SURFACE };
             var lr = new Label { Text = "Baris", Location = new Point(Theme.S(20), Theme.S(22)), AutoSize = true, Font = Theme.FontBody(10f) };
             var nr = new NumericUpDown { Minimum = 1, Maximum = 200, Value = 3, Location = new Point(Theme.S(110), Theme.S(18)), Width = Theme.S(80) };
+            Theme.StyleUpDown(nr);
             var lc = new Label { Text = "Kolom", Location = new Point(Theme.S(20), Theme.S(58)), AutoSize = true, Font = Theme.FontBody(10f) };
             var nc = new NumericUpDown { Minimum = 1, Maximum = 20, Value = 3, Location = new Point(Theme.S(110), Theme.S(54)), Width = Theme.S(80) };
+            Theme.StyleUpDown(nc);
             var ok = Theme.CreateButton("Sisipkan", true, Theme.ACCENT, Theme.S(36), Theme.S(120)); ok.Location = new Point(Theme.S(160), Theme.S(100)); ok.DialogResult = DialogResult.OK;
             dlg.Controls.AddRange(new Control[] { lr, nr, lc, nc, ok }); dlg.AcceptButton = ok;
             if (dlg.ShowDialog(this) != DialogResult.OK) return;

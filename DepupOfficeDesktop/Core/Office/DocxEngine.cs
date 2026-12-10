@@ -20,13 +20,17 @@ namespace DepupOfficeDesktop.Core.Office
 
     /// <summary>Format karakter langsung (null = ikut gaya). Ukuran dalam setengah-poin seperti Word.</summary>
     public sealed record CharFmt(bool? B = null, bool? I = null, bool? U = null, bool? S = null, int? Color = null, int? Bg = null,
-        int? Sz = null, string? Font = null, int? Va = null)
+        int? Sz = null, string? Font = null, int? Va = null, string? Link = null)
     {
         public const int AUTO = 0x00000001;
         public const int NONE = 0x00000000;
+        /// <summary>Warna tautan seperti gaya Hyperlink Word.</summary>
+        public const int LINK_COLOR = unchecked((int)0xFF0563C1);
         public static readonly CharFmt EMPTY = new();
 
-        public CharFmt Over(CharFmt? o) => o == null ? this : new CharFmt(o.B ?? B, o.I ?? I, o.U ?? U, o.S ?? S, o.Color ?? Color, o.Bg ?? Bg, o.Sz ?? Sz, o.Font ?? Font, o.Va ?? Va);
+        public CharFmt Over(CharFmt? o) => o == null ? this : new CharFmt(o.B ?? B, o.I ?? I, o.U ?? U, o.S ?? S, o.Color ?? Color, o.Bg ?? Bg, o.Sz ?? Sz, o.Font ?? Font, o.Va ?? Va, o.Link ?? Link);
+        /// <summary>Rupa huruf saja, tanpa tujuan tautan.</summary>
+        public CharFmt NoLink => Link == null ? this : this with { Link = null };
     }
 
     /// <summary>Format paragraf langsung (null = ikut gaya). Twip. FirstLine negatif = gantung. Align: 0 kiri,1 tengah,2 kanan,3 rata.</summary>
@@ -41,6 +45,27 @@ namespace DepupOfficeDesktop.Core.Office
     {
         public int TextWidth => Math.Max(1440, W - Left - Right);
         public int TextHeight => Math.Max(1440, H - Top - Bottom);
+    }
+
+    /// <summary>Isi satu header atau footer sederhana: teks kiri, tengah, dan kanan (dipisah tab, seperti gaya Header Word).</summary>
+    public sealed record HfText(string Left = "", string Center = "", string Right = "")
+    {
+        public bool IsEmpty => Left.Trim().Length == 0 && Center.Trim().Length == 0 && Right.Trim().Length == 0;
+        public string Zone(int i) => i switch { 0 => Left, 1 => Center, _ => Right };
+        public HfText WithZone(int i, string v) => i switch { 0 => this with { Left = v }, 1 => this with { Center = v }, _ => this with { Right = v } };
+        public bool HasPageNumber => Has(HeaderFooter.PAGE) || Has(HeaderFooter.PAGES);
+        private bool Has(string token) => (Left + "\n" + Center + "\n" + Right).Contains(token, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Header &amp; footer dokumen: sama di semua halaman, kecuali halaman pertama bila <see cref="SkipFirst"/> (mis. sampul).
+    /// Keep*: header/footer bawaan berkas yang tidak bisa diwakili teks (gambar kop surat, tabel, beberapa baris) dibiarkan.
+    /// </summary>
+    public sealed record HeaderFooter(HfText Header, HfText Footer, bool SkipFirst = false, bool KeepHeader = false, bool KeepFooter = false)
+    {
+        /// <summary>Penanda nomor halaman / jumlah halaman di teks; disimpan sebagai field PAGE / NUMPAGES.</summary>
+        public const string PAGE = "[halaman]", PAGES = "[jumlah halaman]";
+        public static readonly HeaderFooter None = new(new HfText(), new HfText());
     }
 
     // ------------------------------------------------------------------ model editor
@@ -137,6 +162,11 @@ namespace DepupOfficeDesktop.Core.Office
         public const string REL_STYLES = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
         public const string REL_NUMBERING = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
         public const string REL_IMAGE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+        public const string REL_HEADER = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
+        public const string REL_FOOTER = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
+        public const string REL_HYPERLINK = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+        private const string CT_HEADER = "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
+        private const string CT_FOOTER = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
 
         private readonly string _src;
         private readonly string _mainPart;
@@ -148,6 +178,24 @@ namespace DepupOfficeDesktop.Core.Office
         public PageSetup? Page;
         private PageSetup? _origPage;
         private readonly Dictionary<string, string> _rels = new();
+        /// <summary>Tautan eksternal dokumen: id relasi → alamat.</summary>
+        private readonly Dictionary<string, string> _links = new(StringComparer.Ordinal);
+        /// <summary>Semua id relasi dokumen utama (internal &amp; eksternal): id baru tidak boleh bentrok.</summary>
+        internal readonly HashSet<string> RelIds = new(StringComparer.Ordinal);
+        /// <summary>Nama bagian (entri zip) berkas asli.</summary>
+        internal readonly HashSet<string> EntryNames = new(StringComparer.OrdinalIgnoreCase);
+        internal IReadOnlyDictionary<string, string> LinkTargets => _links;
+        internal string MainDirPath => MainDir;
+
+        /// <summary>Header &amp; footer yang akan disimpan; <see cref="OrigHf"/> = isi berkas.</summary>
+        public HeaderFooter Hf = HeaderFooter.None;
+        internal HeaderFooter OrigHf = HeaderFooter.None;
+        /// <summary>Header/footer bawaan berkas berisi gambar, tabel, beberapa baris, dsb.: tidak bisa disunting sebagai teks.</summary>
+        public bool HeaderComplex, FooterComplex, HeaderPicture, FooterPicture;
+        /// <summary>Teks header/footer bawaan yang rumit (ringkas), untuk ditampilkan samar di kertas.</summary>
+        public string HeaderPreview = "", FooterPreview = "";
+        internal string? HeaderRPr, FooterRPr;
+        public bool HfChanged => Hf != OrigHf;
         private string? _stylesPart, _numberingPart;
         private string MainDir => _mainPart.Contains('/') ? _mainPart[.._mainPart.LastIndexOf('/')] : "";
 
@@ -221,8 +269,13 @@ namespace DepupOfficeDesktop.Core.Office
                     if (!((t.Kind == XTok.EMPTY || t.Kind == XTok.START) && XmlLite.Local(t.Name) == "Relationship")) continue;
                     var id = XmlLite.Attr(t.Raw, "Id"); var target = XmlLite.Attr(t.Raw, "Target");
                     if (id == null || target == null) continue;
+                    RelIds.Add(id);
                     var type = XmlLite.Attr(t.Raw, "Type") ?? "";
-                    if (XmlLite.Attr(t.Raw, "TargetMode") == "External") continue;
+                    if (XmlLite.Attr(t.Raw, "TargetMode") == "External")
+                    {
+                        if (type == REL_HYPERLINK) _links[id] = target;
+                        continue;
+                    }
                     _rels[id] = target;
                     if (type == REL_STYLES) _stylesPart = Resolve(MainDir, target);
                     if (type == REL_NUMBERING) _numberingPart = Resolve(MainDir, target);
@@ -232,7 +285,41 @@ namespace DepupOfficeDesktop.Core.Office
             var p = new Parsed(_docXml);
             Page = p.PageSetup();
             _origPage = Page;
-            Body.AddRange(p.BuildModel(Styles));
+            foreach (var e in z.Entries) EntryNames.Add(e.FullName.Replace('\\', '/').TrimStart('/'));
+            LoadHeaderFooter(z, p);
+            Body.AddRange(p.BuildModel(Styles, _links));
+        }
+
+        /// <summary>Header &amp; footer bagian pertama dokumen sebagai teks kiri/tengah/kanan, atau "rumit" bila tidak bisa diwakili.</summary>
+        private void LoadHeaderFooter(ZipArchive z, Parsed p)
+        {
+            if (p.Sects.FirstOrDefault() is not { } first) return;
+            bool title = first.TitleOn;
+            HfText Read(bool header, out bool complex, out bool picture, out string preview, out string? rPr)
+            {
+                complex = picture = false; preview = ""; rPr = null;
+                // bagian (section) berikutnya dengan header lain: header berbeda per bagian tidak bisa diwakili satu isian
+                if (p.Sects.Skip(1).Any(s => s.Refs.Any(r => r.Header == header && !first.Refs.Any(f => f.Header == header && f.RId == r.RId)))) complex = true;
+                HfParse.Result? Part(string type)
+                {
+                    var id = first.Refs.LastOrDefault(r => r.Header == header && r.Type == type)?.RId;
+                    if (id == null || !_rels.TryGetValue(id, out var target)) return null;
+                    var xml = ReadPart(z, Resolve(MainDir, target));
+                    return xml == null ? null : HfParse.Read(xml);
+                }
+                var def = Part("default");
+                var text = new HfText();
+                if (def != null) { complex |= def.Complex; picture = def.Picture; preview = def.Plain; rPr = def.RPr; text = def.Text; }
+                // halaman pertama berisi header lain (bukan kosong), atau halaman genap berbeda: tidak bisa diwakili satu isian
+                if (title && Part("first") is { } f && (f.Complex || !f.Text.IsEmpty)) { complex = true; picture |= f.Picture; if (preview.Length == 0) preview = f.Plain; }
+                if (Part("even") is { } ev && (ev.Complex || ev.Text != text)) complex = true;
+                return complex ? new HfText() : text;
+            }
+            var h = Read(true, out var hc, out var hpic, out var hp, out var hr);
+            var ft = Read(false, out var fc, out var fpic, out var fp, out var fr);
+            HeaderComplex = hc; FooterComplex = fc; HeaderPicture = hpic; FooterPicture = fpic;
+            HeaderPreview = hp; FooterPreview = fp; HeaderRPr = hr; FooterRPr = fr;
+            OrigHf = Hf = new HeaderFooter(h, ft, title, hc, fc);
         }
 
         // ---------------------------------------------------------------- layanan editor
@@ -339,9 +426,16 @@ namespace DepupOfficeDesktop.Core.Office
                         relsNew = PartWriter.AddRel(relsNew, m.RId, REL_IMAGE, "media/" + m.File);
                         ctNew = PartWriter.AddDefault(ctNew, m.Ext, m.Ext == "png" ? "image/png" : "image/jpeg");
                     }
+                    foreach (var h in parts.HfParts)
+                    {
+                        added.Add((md + h.File, utf8.GetBytes(h.Xml)));
+                        ctNew = PartWriter.AddOverride(ctNew, "/" + md + h.File, h.Header ? CT_HEADER : CT_FOOTER);
+                        relsNew = PartWriter.AddRel(relsNew, h.RId, h.Header ? REL_HEADER : REL_FOOTER, h.File);
+                    }
+                    foreach (var (rid, url) in parts.Links) relsNew = PartWriter.AddRel(relsNew, rid, REL_HYPERLINK, XmlLite.Esc(url), external: true);
                     if (ctNew != ct) replace["[Content_Types].xml"] = utf8.GetBytes(ctNew);
                     var rp = RelsPath();
-                    if (relsOld == null) { if (parts.Media.Count > 0 || stylesAdd != null || numAdd != null) added.Add((rp, utf8.GetBytes(relsNew))); }
+                    if (relsOld == null) { if (parts.Media.Count > 0 || parts.HfParts.Count > 0 || parts.Links.Count > 0 || stylesAdd != null || numAdd != null) added.Add((rp, utf8.GetBytes(relsNew))); }
                     else if (relsNew != relsOld) replace[rp] = utf8.GetBytes(relsNew);
 
                     using var fs = File.Create(tmp);
@@ -1224,13 +1318,38 @@ namespace DepupOfficeDesktop.Core.Office
     {
         public sealed record MediaItem(string RId, string File, string Ext, byte[] Bytes);
         public readonly List<MediaItem> Media = new();
+        /// <summary>Bagian header/footer baru (nama berkas relatif terhadap folder dokumen utama).</summary>
+        public readonly List<(string File, string RId, bool Header, string Xml)> HfParts = new();
+        /// <summary>Relasi tautan eksternal baru: id → alamat.</summary>
+        public readonly List<(string RId, string Url)> Links = new();
+        private readonly HashSet<string> _taken = new(StringComparer.Ordinal);
 
         public static string FreeId(string rels, string b) { var id = b; int n = 1; while (rels.Contains("Id=\"" + id + "\"")) id = b + n++; return id; }
 
-        public static string AddRel(string rels, string id, string type, string target)
+        /// <summary>Id relasi baru yang belum dipakai dokumen maupun bagian lain yang ditambahkan saat simpan ini.</summary>
+        public string FreeRid(DocxDocument doc, string stem)
+        {
+            int n = 1; string id;
+            do id = stem + n++; while (doc.RelIds.Contains(id) || !_taken.Add(id));
+            return id;
+        }
+
+        /// <summary>Daftarkan bagian header/footer baru; kembalikan id relasinya.</summary>
+        public string AddHf(DocxDocument doc, bool header, string xml)
+        {
+            string dir = doc.MainDirPath.Length == 0 ? "" : doc.MainDirPath + "/";
+            string stem = header ? "headerDp" : "footerDp";
+            int n = 1; string file;
+            do file = stem + n++ + ".xml"; while (doc.EntryNames.Contains(dir + file) || HfParts.Any(x => x.File == file));
+            string rid = FreeRid(doc, header ? "rIdDpHdr" : "rIdDpFtr");
+            HfParts.Add((file, rid, header, xml));
+            return rid;
+        }
+
+        public static string AddRel(string rels, string id, string type, string target, bool external = false)
         {
             int end = rels.LastIndexOf("</Relationships>", StringComparison.Ordinal);
-            var r = "<Relationship Id=\"" + id + "\" Type=\"" + type + "\" Target=\"" + target + "\"/>";
+            var r = "<Relationship Id=\"" + id + "\" Type=\"" + type + "\" Target=\"" + target + "\"" + (external ? " TargetMode=\"External\"" : "") + "/>";
             if (end < 0)
             {
                 var sc = Regex.Match(rels, "<Relationships([^>]*)/>");
@@ -1263,6 +1382,8 @@ namespace DepupOfficeDesktop.Core.Office
     {
         public readonly int Start; public int End; public Rng? RPr; public CharFmt Direct = CharFmt.EMPTY; public string? RStyle; public CharFmt Merged = CharFmt.EMPTY;
         public bool HasDrawing; public readonly List<string> Blips = new(); public long Cx, Cy;
+        /// <summary>Run di dalam &lt;w:hyperlink&gt;: kunci tujuannya (id relasi atau #penanda) dan token awal elemen itu; -1 = bukan tautan.</summary>
+        public string? LinkKey; public int LinkStart = -1;
         public RInfo(int start) { Start = start; End = start; }
     }
 
@@ -1290,7 +1411,19 @@ namespace DepupOfficeDesktop.Core.Office
         public TInfo(int id, int start) { Id = id; Start = start; End = start; }
     }
 
-    internal sealed class SectInfo { public int PgSz = -1, PgMar = -1; }
+    internal sealed class SectInfo
+    {
+        public int PgSz = -1, PgMar = -1, Start = -1, End = -1, TitlePg = -1, TitleEnd = -1, TitleAnchor = -1;
+        public bool EmptyTag, TitleOn;
+        public readonly List<SectRef> Refs = new();
+    }
+
+    /// <summary>&lt;w:headerReference&gt; / &lt;w:footerReference&gt; di sectPr.</summary>
+    internal sealed class SectRef
+    {
+        public readonly int Tok; public int End; public readonly bool Header; public readonly string Type; public readonly string? RId;
+        public SectRef(int tok, int end, bool header, string type, string? rid) { Tok = tok; End = end; Header = header; Type = type; RId = rid; }
+    }
 
     internal sealed class Parsed
     {
@@ -1304,6 +1437,8 @@ namespace DepupOfficeDesktop.Core.Office
         public readonly List<SectInfo> Sects = new();
         public readonly List<object> Order = new();
         public int BodySectPr = -1, BodyEnd = -1;
+        /// <summary>Token awal &lt;w:hyperlink&gt; → token akhirnya.</summary>
+        public readonly Dictionary<int, int> LinkEnds = new();
         public readonly Dictionary<int, int> TOwner = new(), TRun = new();
 
         public Parsed(string xml)
@@ -1322,6 +1457,7 @@ namespace DepupOfficeDesktop.Core.Office
             int skip = 0, tblDepth = 0, curT = -1, pPrStart = -1, tcPrStart = -1, trPrStart = -1;
             TInfo? table = null; RowInfo? row = null; CInfo? cell = null; SectInfo? sect = null;
             var rPrStarts = new List<int>();
+            var linkStack = new List<(int Tok, string Key)>();
             string w = W;
 
             string? ParentL(int n = 1)
@@ -1359,7 +1495,30 @@ namespace DepupOfficeDesktop.Core.Office
                         switch (l)
                         {
                             case "p": { var np = NewP(i, !start); if (start) pStack.Add(np); break; }
-                            case "r": if (start) { Runs.Add(new RInfo(i)); runStack.Add(Runs.Count - 1); } break;
+                            case "r":
+                                if (start)
+                                {
+                                    Runs.Add(new RInfo(i) { LinkKey = linkStack.Count > 0 ? linkStack[^1].Key : null, LinkStart = linkStack.Count > 0 ? linkStack[^1].Tok : -1 });
+                                    runStack.Add(Runs.Count - 1);
+                                }
+                                break;
+                            case "hyperlink":
+                                if (start)
+                                {
+                                    var anc = XmlLite.Attr(t.Raw, Fmt.Q(w, "anchor"));
+                                    linkStack.Add((i, XmlLite.AttrLocal(t.Raw, "id") ?? (anc != null ? "#" + anc : "")));
+                                }
+                                break;
+                            case "headerReference": case "footerReference":
+                                if (par == "sectPr" && sect != null)
+                                    sect.Refs.Add(new SectRef(i, start ? -1 : i, l == "headerReference", XmlLite.Attr(t.Raw, Fmt.Q(w, "type")) ?? "default", XmlLite.AttrLocal(t.Raw, "id")));
+                                break;
+                            case "titlePg":
+                                if (par == "sectPr" && sect != null) { sect.TitlePg = i; sect.TitleEnd = start ? -1 : i; sect.TitleOn = !Fmt.IsOff(XmlLite.Attr(t.Raw, Fmt.Q(w, "val"))); }
+                                break;
+                            case "textDirection": case "bidi": case "rtlGutter": case "docGrid": case "printerSettings": case "sectPrChange":
+                                if (par == "sectPr" && sect != null && sect.TitleAnchor < 0) sect.TitleAnchor = i;
+                                break;
                             case "rPr":
                                 if (start) rPrStarts.Add(i);
                                 else
@@ -1405,7 +1564,7 @@ namespace DepupOfficeDesktop.Core.Office
                             case "tcPr": if (tblDepth == 1 && par == "tc") { if (start) tcPrStart = i; else if (cell != null) cell.TcPr = new Rng(i, i); } break;
                             case "sectPr":
                                 if (par == "body") BodySectPr = i;
-                                sect = new SectInfo(); Sects.Add(sect);
+                                sect = new SectInfo { Start = i, End = i, EmptyTag = !start }; Sects.Add(sect);
                                 if (!start) sect = null;
                                 if (par == "pPr" && p != null) p.HasSect = true;
                                 break;
@@ -1491,8 +1650,17 @@ namespace DepupOfficeDesktop.Core.Office
                             case "trPr": if (tblDepth == 1 && trPrStart >= 0) { if (row != null) row.TrPr = new Rng(trPrStart, i); trPrStart = -1; } break;
                             case "tc": if (tblDepth == 1) { if (cell != null) cell.End = i; cell = null; } break;
                             case "tcPr": if (tblDepth == 1 && tcPrStart >= 0) { if (cell != null) cell.TcPr = new Rng(tcPrStart, i); tcPrStart = -1; } break;
-                            case "sectPr": sect = null; break;
+                            case "sectPr": if (sect != null) sect.End = i; sect = null; break;
                             case "body": BodyEnd = i; break;
+                            case "hyperlink":
+                                if (linkStack.Count > 0) { LinkEnds[linkStack[^1].Tok] = i; linkStack.RemoveAt(linkStack.Count - 1); }
+                                break;
+                            case "headerReference": case "footerReference":
+                                if (par == "sectPr" && sect != null && sect.Refs.Count > 0 && sect.Refs[^1].End < 0) sect.Refs[^1].End = i;
+                                break;
+                            case "titlePg":
+                                if (par == "sectPr" && sect != null && sect.TitlePg >= 0 && sect.TitleEnd < 0) sect.TitleEnd = i;
+                                break;
                         }
                     }
                     if (l == "Fallback") skip--;
@@ -1526,13 +1694,17 @@ namespace DepupOfficeDesktop.Core.Office
             return new PageSetup(pw, ph, land, A(m, "top") ?? 1440, A(m, "right") ?? 1440, A(m, "bottom") ?? 1440, A(m, "left") ?? 1440);
         }
 
-        public List<EBlock> BuildModel(Styles styles)
+        public List<EBlock> BuildModel(Styles styles, IReadOnlyDictionary<string, string>? links = null)
         {
             foreach (var r in Runs)
             {
                 var (d, rs) = Fmt.ParseRPr(Toks, r.RPr, W);
                 r.Direct = d; r.RStyle = rs;
-                r.Merged = styles.CharStyle(rs).Over(d);
+                var m = styles.CharStyle(rs).Over(d);
+                // run di dalam <w:hyperlink>: tujuannya (alamat web, atau #penanda di dokumen ini) ikut format hurufnya
+                if (r.LinkKey is { Length: > 0 } key)
+                    m = m with { Link = key[0] == '#' ? key : links != null && links.TryGetValue(key, out var url) ? url : null };
+                r.Merged = m;
             }
             EPara Para(PInfo p)
             {
@@ -1584,7 +1756,33 @@ namespace DepupOfficeDesktop.Core.Office
             _ => XmlLite.Esc(c.ToString())
         };
 
-        /// <summary>Isi di dalam &lt;w:t&gt; yang terbuka pada run berformat <paramref name="orig"/>; override memecah run.</summary>
+        /// <summary>Override tautan: \u0001tujuan\u0002rPr — run dibungkus &lt;w:hyperlink&gt; (tujuan = id relasi atau #penanda).</summary>
+        public const char LinkMark = '\u0001', LinkSep = '\u0002';
+        public const string RelNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        public static string LinkOv(string spec, string rPr) => LinkMark + spec + LinkSep + rPr;
+        private static bool IsLinkOv(string? ov) => ov is { Length: > 0 } && ov[0] == LinkMark;
+
+        /// <summary>Awal &lt;w:hyperlink&gt;: alamat lewat id relasi (r:id, namespace dideklarasikan di elemen itu), atau #penanda (w:anchor).</summary>
+        public string HyperOpen(string spec)
+        {
+            var sb = new StringBuilder("<").Append(Wq("hyperlink"));
+            if (spec.StartsWith('#')) sb.Append(' ').Append(Fmt.Q(W, "anchor")).Append("=\"").Append(XmlLite.Esc(spec[1..])).Append('"');
+            else sb.Append(" xmlns:r=\"").Append(RelNs).Append("\" r:id=\"").Append(XmlLite.Esc(spec)).Append('"');
+            return sb.Append(' ').Append(Fmt.Q(W, "history")).Append("=\"1\">").ToString();
+        }
+
+        public string HyperClose() => "</" + Wq("hyperlink") + ">";
+
+        private string RunOpen(string? ov, string orig)
+        {
+            if (!IsLinkOv(ov)) return "<" + Wq("r") + ">" + (ov ?? orig);
+            int sep = ov!.IndexOf(LinkSep);
+            return HyperOpen(ov[1..sep]) + "<" + Wq("r") + ">" + ov[(sep + 1)..];
+        }
+
+        private string RunClose(string? ov) => "</" + Wq("r") + ">" + (IsLinkOv(ov) ? HyperClose() : "");
+
+        /// <summary>Isi di dalam &lt;w:t&gt; yang terbuka pada run berformat <paramref name="orig"/>; override memecah run (tautan baru ikut dibungkus).</summary>
         public string EmitInRun(List<(char C, string? Ov)> seq, string orig)
         {
             var sb = new StringBuilder();
@@ -1593,12 +1791,12 @@ namespace DepupOfficeDesktop.Core.Office
             {
                 if (ov != cur)
                 {
-                    sb.Append(TClose()).Append("</").Append(Wq("r")).Append("><").Append(Wq("r")).Append('>').Append(ov ?? orig).Append(TOpen());
+                    sb.Append(TClose()).Append(RunClose(cur)).Append(RunOpen(ov, orig)).Append(TOpen());
                     cur = ov;
                 }
                 sb.Append(CharXml(c));
             }
-            if (cur != null) sb.Append(TClose()).Append("</").Append(Wq("r")).Append("><").Append(Wq("r")).Append('>').Append(orig).Append(TOpen());
+            if (cur != null) sb.Append(TClose()).Append(RunClose(cur)).Append(RunOpen(null, orig)).Append(TOpen());
             return sb.ToString();
         }
 
@@ -1678,7 +1876,9 @@ namespace DepupOfficeDesktop.Core.Office
 
         public void Apply()
         {
-            _p.BuildModel(_doc.Styles);
+            _p.BuildModel(_doc.Styles, _doc.LinkTargets);
+            // sebelum paragraf disunting: pPr paragraf pemisah bagian disalin ulang beserta sectPr yang sudah diubah
+            if (_doc.HfChanged) ApplyHeaderFooter();
             var presentP = new HashSet<int>(); var presentT = new HashSet<int>(); var presentR = new HashSet<int>(); var presentC = new HashSet<int>();
             void MarkPara(EPara e) { if (e.Origin >= 0) presentP.Add(e.Origin); if (e.Pf.Style != null) _usedStyles.Add(e.Pf.Style); if (e.Pf.NumId != null) _usedNums.Add(e.Pf.NumId.Value); }
             foreach (var b in _doc.Body)
@@ -1783,6 +1983,8 @@ namespace DepupOfficeDesktop.Core.Office
 
         private string RunsXml(string text, CharFmt[] fmts, string tplRaw, CharFmt tplFmt)
         {
+            // run acuan di dalam tautan: gaya Hyperlink-nya tidak ikut ke teks baru, format huruf ditulis langsung
+            if (tplFmt.Link != null) { tplRaw = ""; tplFmt = CharFmt.EMPTY; }
             var sb = new StringBuilder();
             int k = 0;
             while (k < text.Length)
@@ -1790,12 +1992,103 @@ namespace DepupOfficeDesktop.Core.Office
                 int j = k;
                 var fk = At(fmts, k, CharFmt.EMPTY);
                 while (j < text.Length && At(fmts, j, CharFmt.EMPTY) == fk) j++;
-                sb.Append('<').Append(_p.Wq("r")).Append('>').Append(Fmt.RprWith(tplRaw, tplFmt, fk, _w)).Append(_p.TOpen());
+                if (fk.Link != null) sb.Append(_p.HyperOpen(Spec(fk.Link)));
+                sb.Append('<').Append(_p.Wq("r")).Append('>').Append(Fmt.RprWith(tplRaw, tplFmt.NoLink, fk.NoLink, _w)).Append(_p.TOpen());
                 for (int q = k; q < j; q++) sb.Append(_p.CharXml(text[q]));
                 sb.Append(_p.TClose()).Append("</").Append(_p.Wq("r")).Append('>');
+                if (fk.Link != null) sb.Append(_p.HyperClose());
                 k = j;
             }
             return sb.ToString();
+        }
+
+        // ------------------------------- tautan
+        private readonly Dictionary<string, string> _linkIds = new(StringComparer.Ordinal);
+
+        /// <summary>Id relasi untuk alamat tautan: relasi yang sudah ada di dokumen dipakai lagi, selain itu ditambahkan saat simpan.</summary>
+        private string LinkRid(string url)
+        {
+            if (_linkIds.TryGetValue(url, out var id)) return id;
+            id = _doc.LinkTargets.FirstOrDefault(kv => kv.Value == url).Key;
+            if (id == null) { id = _parts.FreeRid(_doc, "rIdDpLink"); _parts.Links.Add((id, url)); }
+            return _linkIds[url] = id;
+        }
+
+        /// <summary>Tujuan &lt;w:hyperlink&gt;: #penanda apa adanya, alamat web lewat id relasinya.</summary>
+        private string Spec(string link) => link.StartsWith('#') ? link : LinkRid(link);
+
+        /// <summary>Ganti tujuan elemen &lt;w:hyperlink&gt; asli.</summary>
+        private void RetargetLink(int start, string to)
+        {
+            var t = _p.Toks[start];
+            var a = XmlLite.Attrs(t.Raw);
+            a.RemoveAll(kv => XmlLite.Local(kv.Key) is "id" or "anchor" or "docLocation" or "tooltip");
+            if (to.StartsWith('#')) XmlLite.Put(a, Fmt.Q(_w, "anchor"), XmlLite.Esc(to[1..]));
+            else { XmlLite.Put(a, "xmlns:r", Parsed.RelNs); XmlLite.Put(a, "r:id", LinkRid(to)); }
+            t.Raw = XmlLite.Tag(t.Name, a, t.Kind == XTok.EMPTY);
+        }
+
+        /// <summary>
+        /// Token tepi elemen tautan asli tempat sisipan di luar tautan ditaruh: akhir elemen bila sesudah huruf ke-<paramref name="ai"/>,
+        /// awal elemen bila sebelumnya; null bila huruf itu di tengah tautan.
+        /// </summary>
+        private int? LinkEdge(PInfo pi, int ai, bool after)
+        {
+            int start = _p.Runs[pi.Atoms[ai].Run].LinkStart;
+            int nb = after ? ai + 1 : ai - 1;
+            if (nb >= 0 && nb < pi.Atoms.Count && _p.Runs[pi.Atoms[nb].Run].LinkStart == start) return null;
+            if (!after) return start;
+            return _p.LinkEnds.TryGetValue(start, out var end) ? end : null;
+        }
+
+        // ------------------------------- header & footer
+        /// <summary>
+        /// Header/footer diubah: bagian baru ditulis dan dirujuk bagian (section) pertama; rujukan lama jenis yang sama di semua bagian
+        /// dilepas, sehingga bagian berikutnya ikut memakai yang baru (seperti "Tautkan ke sebelumnya" di Word). Token sectPr diubah
+        /// langsung supaya ikut tersalin bila pPr paragraf pemisah bagian ditulis ulang.
+        /// </summary>
+        private void ApplyHeaderFooter()
+        {
+            var hf = _doc.Hf; var orig = _doc.OrigHf;
+            bool hdr = !hf.KeepHeader && (orig.KeepHeader || hf.Header != orig.Header);
+            bool ftr = !hf.KeepFooter && (orig.KeepFooter || hf.Footer != orig.Footer);
+            bool title = hf.SkipFirst != orig.SkipFirst;
+            if (!hdr && !ftr && !title) return;
+            int tw = _doc.Page?.TextWidth ?? 9026;
+            var refs = new StringBuilder();
+            void Make(bool header, HfText t)
+            {
+                if (t.IsEmpty) return;
+                var rid = _parts.AddHf(_doc, header, HfWrite.Part(header, t, tw, header ? _doc.HeaderRPr : _doc.FooterRPr));
+                // halaman genap ikut sama (berlaku bila dokumen memakai header ganjil/genap berbeda)
+                foreach (var type in new[] { "default", "even" })
+                    refs.Append('<').Append(_p.Wq(header ? "headerReference" : "footerReference")).Append(' ').Append(Fmt.Q(_w, "type")).Append("=\"").Append(type)
+                        .Append("\" xmlns:r=\"").Append(Parsed.RelNs).Append("\" r:id=\"").Append(rid).Append("\"/>");
+            }
+            if (hdr) Make(true, hf.Header);
+            if (ftr) Make(false, hf.Footer);
+            void Clear(int from, int to) { for (int k = from; k <= to && k < _p.Toks.Count; k++) _p.Toks[k].Raw = ""; }
+            foreach (var s in _p.Sects)
+                foreach (var r in s.Refs)
+                    if (r.Header ? hdr : ftr) Clear(r.Tok, Math.Max(r.Tok, r.End));
+            string titleTag = "<" + _p.Wq("titlePg") + "/>";
+            if (_p.Sects.FirstOrDefault() is not { } first)
+            {
+                // dokumen tanpa sectPr: tambahkan di akhir body
+                if (_p.BodyEnd >= 0 && (refs.Length > 0 || hf.SkipFirst))
+                    _p.Before(_p.BodyEnd).Append('<').Append(_p.Wq("sectPr")).Append('>').Append(refs).Append(hf.SkipFirst ? titleTag : "").Append("</").Append(_p.Wq("sectPr")).Append('>');
+                return;
+            }
+            var st = _p.Toks[first.Start];
+            if (first.EmptyTag)
+            {
+                st.Raw = st.Raw[..^2].TrimEnd() + ">" + refs + (hf.SkipFirst ? titleTag : "") + "</" + st.Name + ">";
+                return;
+            }
+            st.Raw += refs.ToString();
+            if (!title) return;
+            if (first.TitlePg >= 0) Clear(first.TitlePg, Math.Max(first.TitlePg, first.TitleEnd));
+            if (hf.SkipFirst) { var at = _p.Toks[first.TitleAnchor >= 0 ? first.TitleAnchor : first.End]; at.Raw = titleTag + at.Raw; }
         }
 
         private string NewParaXml(EPara e)
@@ -1857,18 +2150,41 @@ namespace DepupOfficeDesktop.Core.Office
                 }
                 else _p.Blank.Add(a.Tok);
             }
+            // tautan asli (<w:hyperlink>) diubah lewat elemennya: tujuan yang diminta semua huruf tersisa di dalamnya
+            var linkWant = new Dictionary<int, HashSet<string?>>();
             for (int k = 0; k < n; k++)
             {
                 int j = d.OldToNew[k];
                 if (j < 0) continue;
                 var a = pi.Atoms[k];
-                if (a.Off < 0) continue;
-                var want = At(e.Fmts, j, origFmts[k]);
-                if (want != origFmts[k])
+                var run = _p.Runs[a.Run];
+                var orig = origFmts[k];
+                var want = At(e.Fmts, j, orig);
+                if (run.LinkStart >= 0)
                 {
-                    if (!_p.TOvr.TryGetValue(a.Tok, out var arr)) _p.TOvr[a.Tok] = arr = new string?[XmlLite.DecodeText(_p.Toks[a.Tok].Raw).Length];
-                    arr[a.Off] = Fmt.RprWith(RunRaw(a.Run), origFmts[k], want, _w);
+                    if (!linkWant.TryGetValue(run.LinkStart, out var set)) linkWant[run.LinkStart] = set = new();
+                    set.Add(want.Link);
+                    want = want with { Link = orig.Link };
                 }
+                if (a.Off < 0 || want == orig) continue;
+                var ov = Fmt.RprWith(RunRaw(a.Run), orig.NoLink, want.NoLink, _w);
+                if (run.LinkStart < 0 && want.Link != null) ov = Parsed.LinkOv(Spec(want.Link), ov);   // teks lama dijadikan tautan
+                if (!_p.TOvr.TryGetValue(a.Tok, out var arr)) _p.TOvr[a.Tok] = arr = new string?[XmlLite.DecodeText(_p.Toks[a.Tok].Raw).Length];
+                arr[a.Off] = ov;
+            }
+            foreach (var (linkTok, wants) in linkWant)
+            {
+                if (wants.Count != 1) continue;   // hanya sebagian huruf yang diubah: elemen dibiarkan
+                var to = wants.First();
+                var was = _p.Runs.First(r => r.LinkStart == linkTok).Merged.Link;
+                if (to == was) continue;
+                if (to == null)
+                {
+                    // lepas tautan: tag elemennya dikosongkan (bukan dihapus) supaya sisipan di tepinya tetap tertulis
+                    _p.Toks[linkTok].Raw = "";
+                    if (_p.LinkEnds.TryGetValue(linkTok, out var linkEnd)) _p.Toks[linkEnd].Raw = "";
+                }
+                else RetargetLink(linkTok, to);
             }
             foreach (var ins in d.Inserts)
             {
@@ -1880,12 +2196,29 @@ namespace DepupOfficeDesktop.Core.Office
                 else { ai = 0; afterAtom = false; }
                 var a = pi.Atoms[ai];
                 var host = origFmts[ai];
+                var hostRun = _p.Runs[a.Run];
                 var raw = RunRaw(a.Run);
+                // sisipan di tepi tautan asli yang bukan bagian tautan itu (mis. mengetik sesudah tautan): ditaruh di luar elemennya
+                if (hostRun.LinkStart >= 0 && At(e.Fmts, ins.From, host).Link != host.Link && LinkEdge(pi, ai, afterAtom) is { } edgeTok)
+                {
+                    var outFmts = new CharFmt[ins.To - ins.From];
+                    for (int j = 0; j < outFmts.Length; j++) outFmts[j] = At(e.Fmts, ins.From + j, host);
+                    var outXml = RunsXml(e.Text.Substring(ins.From, outFmts.Length), outFmts, "", CharFmt.EMPTY);
+                    (afterAtom ? _p.After(edgeTok) : _p.Before(edgeTok)).Append(outXml);
+                    continue;
+                }
                 var seq = new List<(char, string?)>();
                 for (int j = ins.From; j < ins.To; j++)
                 {
                     var f = At(e.Fmts, j, host);
-                    seq.Add((e.Text[j], f == host ? null : Fmt.RprWith(raw, host, f, _w)));
+                    if (hostRun.LinkStart >= 0) f = f with { Link = host.Link };   // di tengah tautan asli: ikut tautannya
+                    string? ov = null;
+                    if (f != host)
+                    {
+                        ov = Fmt.RprWith(raw, host.NoLink, f.NoLink, _w);
+                        if (hostRun.LinkStart < 0 && f.Link != null) ov = Parsed.LinkOv(Spec(f.Link), ov);
+                    }
+                    seq.Add((e.Text[j], ov));
                 }
                 if (a.Off >= 0)
                 {
@@ -2012,6 +2345,290 @@ namespace DepupOfficeDesktop.Core.Office
     // =============================================================================================
     // Diff karakter (Myers) dengan pemetaan posisi lama -> baru
     // =============================================================================================
+    // =============================================================================================
+    // Header & footer sederhana: dibaca dari / ditulis ke bagian header*.xml / footer*.xml
+    // =============================================================================================
+    internal static class HfParse
+    {
+        /// <param name="Text">Teks kiri/tengah/kanan (kosong bila rumit).</param>
+        /// <param name="Complex">Berisi sesuatu yang tidak bisa diwakili teks satu baris: gambar, tabel, beberapa baris, tautan, field lain.</param>
+        /// <param name="Plain">Teks polosnya (ringkas), untuk pratinjau samar.</param>
+        /// <param name="RPr">Format huruf run pertama (dipakai lagi saat ditulis ulang), null bila tidak aman disalin.</param>
+        /// <param name="Picture">Berisi gambar (mis. logo kop surat atau tanda air).</param>
+        internal sealed record Result(HfText Text, bool Complex, string Plain, string? RPr, bool Picture);
+
+        // pembungkus yang isinya tetap dibaca, dan penanda yang diabaikan beserta isinya
+        private static readonly HashSet<string> Wrappers = new() { "hdr", "ftr", "sdt", "sdtContent", "smartTag", "customXml", "ins", "moveTo", "r", "dir", "bdo" };
+        private static readonly HashSet<string> Ignore = new()
+        {
+            "sdtPr", "sdtEndPr", "bookmarkStart", "bookmarkEnd", "proofErr", "lastRenderedPageBreak", "permStart", "permEnd", "softHyphen",
+            "commentRangeStart", "commentRangeEnd", "del", "moveFrom", "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd"
+        };
+        // tab posisi (w:ptab) ke tengah / kanan
+        private const char PtabCenter = '\uE000', PtabRight = '\uE001';
+
+        public static Result Read(string xml)
+        {
+            var toks = XmlLite.Tokenize(xml);
+            string w = MainNs.Prefix(toks);
+            var paras = new List<(string Text, string Jc, List<string> Stops)>();
+            StringBuilder? cur = null;
+            string jc = "", code = "";
+            var stops = new List<string>();
+            bool complex = false, picture = false, inT = false, inInstr = false, shown = false;
+            int field = 0;
+            string? rPr = null;
+            var plain = new StringBuilder();
+
+            int SkipTo(int i)   // elemen START beserta isinya: indeks END-nya
+            {
+                int depth = 0;
+                for (int k = i; k < toks.Count; k++)
+                {
+                    if (toks[k].Kind == XTok.START) depth++;
+                    else if (toks[k].Kind == XTok.END && --depth == 0) return k;
+                }
+                return toks.Count - 1;
+            }
+            bool OnlyW(int from, int to)   // format huruf hanya memakai namespace w (tanpa revisi): aman disalin ke bagian baru
+            {
+                for (int k = from; k <= to; k++)
+                {
+                    var c = toks[k];
+                    if (c.Kind is not (XTok.START or XTok.EMPTY)) continue;
+                    if (XmlLite.Prefix(c.Name) != w || XmlLite.Local(c.Name) == "rPrChange") return false;
+                    foreach (var kv in XmlLite.Attrs(c.Raw)) if (XmlLite.Prefix(kv.Key) != w) return false;
+                }
+                return true;
+            }
+            static string? Token(string c)
+            {
+                var u = c.Trim().ToUpperInvariant();
+                if (u.StartsWith("NUMPAGES", StringComparison.Ordinal) || u.StartsWith("SECTIONPAGES", StringComparison.Ordinal)) return HeaderFooter.PAGES;
+                if (u == "PAGE" || u.StartsWith("PAGE ", StringComparison.Ordinal) || u.StartsWith("PAGE\\", StringComparison.Ordinal)) return HeaderFooter.PAGE;
+                return null;
+            }
+            void AddField(string c) { if (Token(c) is { } tok) cur?.Append(tok); else complex = true; }
+
+            for (int i = 0; i < toks.Count; i++)
+            {
+                var t = toks[i];
+                if (t.Kind is XTok.START or XTok.EMPTY)
+                {
+                    bool start = t.Kind == XTok.START;
+                    string l = XmlLite.Local(t.Name);
+                    if (XmlLite.Prefix(t.Name) != w)
+                    {
+                        // gambar (mc:AlternateContent, v:shape, …) atau ekstensi lain
+                        complex = true;
+                        picture |= l is "AlternateContent" or "shape" or "imagedata" or "inline" or "anchor";
+                        if (start) i = SkipTo(i);
+                        continue;
+                    }
+                    if (Wrappers.Contains(l)) continue;
+                    if (Ignore.Contains(l)) { if (start) i = SkipTo(i); continue; }
+                    switch (l)
+                    {
+                        case "p":
+                            if (start) { cur = new StringBuilder(); jc = ""; stops = new List<string>(); }
+                            else paras.Add(("", "", new List<string>()));
+                            break;
+                        case "pPr":
+                            if (start)
+                            {
+                                int end = SkipTo(i);
+                                var tabs = new List<(int Pos, string Val)>();
+                                for (int k = i + 1; k < end; k++)
+                                {
+                                    var c = toks[k];
+                                    if (c.Kind is not (XTok.START or XTok.EMPTY)) continue;
+                                    switch (XmlLite.Local(c.Name))
+                                    {
+                                        case "jc": jc = XmlLite.Attr(c.Raw, Fmt.Q(w, "val")) ?? ""; break;
+                                        case "tab":
+                                            var v = XmlLite.Attr(c.Raw, Fmt.Q(w, "val")) ?? "left";
+                                            if (v != "clear") tabs.Add((OxUtil.ToInt(XmlLite.Attr(c.Raw, Fmt.Q(w, "pos"))) ?? 0, v));
+                                            break;
+                                        case "numPr": case "framePr": case "pBdr": complex = true; break;
+                                    }
+                                }
+                                stops = tabs.OrderBy(x => x.Pos).Select(x => x.Val).ToList();
+                                i = end;
+                            }
+                            break;
+                        case "rPr":
+                            if (start)
+                            {
+                                int end = SkipTo(i);
+                                if (rPr == null && w == "w" && OnlyW(i, end))
+                                {
+                                    var sb = new StringBuilder();
+                                    for (int k = i; k <= end; k++) sb.Append(toks[k].Raw);
+                                    rPr = sb.ToString();
+                                }
+                                i = end;
+                            }
+                            break;
+                        case "t": inT = start; break;
+                        case "instrText": inInstr = start; if (start && field == 0) complex = true; break;
+                        case "tab": if (field == 0) cur?.Append('\t'); break;
+                        case "ptab":
+                            if (field == 0)
+                                switch (XmlLite.Attr(t.Raw, Fmt.Q(w, "alignment")))
+                                {
+                                    case "center": cur?.Append(PtabCenter); break;
+                                    case "right": cur?.Append(PtabRight); break;
+                                    default: complex = true; break;
+                                }
+                            break;
+                        case "noBreakHyphen": if (field == 0) cur?.Append('-'); break;
+                        case "fldSimple":
+                            AddField(XmlLite.Attr(t.Raw, Fmt.Q(w, "instr")) ?? "");
+                            if (start) i = SkipTo(i);   // hasil tersimpan field (angka lama) bukan teks
+                            break;
+                        case "fldChar":
+                            switch (XmlLite.Attr(t.Raw, Fmt.Q(w, "fldCharType")))
+                            {
+                                case "begin": if (++field == 1) { code = ""; shown = false; } break;
+                                case "separate": if (field == 1 && !shown) { AddField(code); shown = true; } break;
+                                case "end":
+                                    if (field == 1 && !shown) AddField(code);
+                                    field = Math.Max(0, field - 1);
+                                    break;
+                            }
+                            break;
+                        default:
+                            // gambar, tabel, kotak teks, tautan, simbol, ganti baris, catatan kaki, …: tidak bisa diwakili teks satu baris
+                            complex = true;
+                            picture |= l is "drawing" or "pict" or "object";
+                            if (start) i = SkipTo(i);
+                            break;
+                    }
+                }
+                else if (t.Kind == XTok.END)
+                {
+                    if (XmlLite.Prefix(t.Name) != w) continue;
+                    switch (XmlLite.Local(t.Name))
+                    {
+                        case "p": if (cur != null) { paras.Add((cur.ToString(), jc, stops)); cur = null; } break;
+                        case "t": inT = false; break;
+                        case "instrText": inInstr = false; break;
+                    }
+                }
+                else if (t.Kind == XTok.TEXT)
+                {
+                    var s = XmlLite.DecodeText(t.Raw);
+                    if (inInstr) code += s;
+                    else if (inT && field == 0) { cur?.Append(s); plain.Append(s).Append(' '); }
+                }
+            }
+
+            static string Clean(string s) => s.Replace(PtabCenter, ' ').Replace(PtabRight, ' ').Replace('\t', ' ').Trim();
+            var full = paras.Where(x => Clean(x.Text).Length > 0).ToList();
+            var text = new HfText();
+            if (full.Count > 1) complex = true;
+            else if (full.Count == 1)
+            {
+                var z = Zones(full[0].Text, full[0].Jc, full[0].Stops);
+                if (z == null) complex = true; else text = z;
+            }
+            var pl = Regex.Replace(plain.ToString(), @"\s+", " ").Trim();
+            if (pl.Length > 120) pl = pl[..120].TrimEnd() + "…";
+            return new Result(complex ? new HfText() : text, complex, pl, rPr, picture);
+        }
+
+        /// <summary>
+        /// Teks satu paragraf → zona kiri/tengah/kanan: perataan bila tanpa tab; tab biasa mengikuti tab stop paragraf (tanpa tab stop
+        /// sendiri: tengah lalu kanan, seperti gaya Header/Footer Word); tab posisi (w:ptab) menurut perataannya. null bila tidak cocok.
+        /// </summary>
+        private static HfText? Zones(string s, string jc, List<string> stops)
+        {
+            bool hasP = s.IndexOf(PtabCenter) >= 0 || s.IndexOf(PtabRight) >= 0, hasT = s.IndexOf('\t') >= 0;
+            if (!hasP && !hasT)
+                return jc switch { "center" => new HfText(Center: s.Trim()), "right" or "end" => new HfText(Right: s.Trim()), _ => new HfText(Left: s.Trim()) };
+            if (hasP && hasT) return null;
+            if (jc is not ("" or "left" or "start" or "both")) return null;
+            var types = stops.Count > 0 ? stops : new List<string> { "center", "right" };
+            var z = new[] { "", "", "" };
+            int zone = 0, tab = 0;
+            var buf = new StringBuilder();
+            foreach (var ch in s)
+            {
+                int next;
+                if (ch == PtabCenter) next = 1;
+                else if (ch == PtabRight) next = 2;
+                else if (ch == '\t')
+                {
+                    if (tab >= types.Count) return null;
+                    next = types[tab++] switch { "center" => 1, "right" or "end" => 2, _ => -1 };
+                    if (next < 0) return null;
+                }
+                else { buf.Append(ch); continue; }
+                if (next <= zone) return null;   // zona hanya bergerak ke kanan
+                z[zone] = buf.ToString().Trim(); buf.Clear(); zone = next;
+            }
+            z[zone] = buf.ToString().Trim();
+            return new HfText(z[0], z[1], z[2]);
+        }
+    }
+
+    internal static class HfWrite
+    {
+        private const string NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+        /// <summary>
+        /// Bagian header/footer satu paragraf: zona tunggal memakai perataan, beberapa zona memakai tab tengah &amp; kanan selebar
+        /// teks halaman; [halaman] / [jumlah halaman] menjadi field PAGE / NUMPAGES yang dihitung saat mencetak.
+        /// </summary>
+        public static string Part(bool header, HfText t, int textWidth, string? rPr)
+        {
+            string tag = header ? "w:hdr" : "w:ftr";
+            var sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+            sb.Append('<').Append(tag).Append(" xmlns:w=\"").Append(NS_W).Append("\" xmlns:r=\"").Append(Parsed.RelNs).Append("\">");
+            sb.Append(Para(t, textWidth, rPr ?? ""));
+            return sb.Append("</").Append(tag).Append('>').ToString();
+        }
+
+        private static string Para(HfText t, int tw, string rPr)
+        {
+            var zones = new[] { t.Left.Trim(), t.Center.Trim(), t.Right.Trim() };
+            int used = zones.Count(z => z.Length > 0);
+            var p = new StringBuilder("<w:p><w:pPr>");
+            string text;
+            if (used > 1)
+            {
+                p.Append("<w:tabs><w:tab w:val=\"center\" w:pos=\"").Append(tw / 2).Append("\"/><w:tab w:val=\"right\" w:pos=\"").Append(tw).Append("\"/></w:tabs>");
+                text = zones[2].Length > 0 ? zones[0] + "\t" + zones[1] + "\t" + zones[2] : zones[0] + "\t" + zones[1];
+            }
+            else text = zones.FirstOrDefault(z => z.Length > 0) ?? "";
+            p.Append("<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/>");
+            if (used == 1 && zones[1].Length > 0) p.Append("<w:jc w:val=\"center\"/>");
+            else if (used == 1 && zones[2].Length > 0) p.Append("<w:jc w:val=\"right\"/>");
+            p.Append("</w:pPr>");
+            var buf = new StringBuilder();
+            void Flush()
+            {
+                if (buf.Length == 0) return;
+                p.Append("<w:r>").Append(rPr).Append("<w:t xml:space=\"preserve\">").Append(XmlLite.Esc(buf.ToString())).Append("</w:t></w:r>");
+                buf.Clear();
+            }
+            void Field(string instr) => p.Append("<w:fldSimple w:instr=\" ").Append(instr).Append(" \"><w:r>").Append(rPr).Append("<w:t>1</w:t></w:r></w:fldSimple>");
+            int k = 0;
+            while (k < text.Length)
+            {
+                if (text[k] == '\t') { Flush(); p.Append("<w:r>").Append(rPr).Append("<w:tab/></w:r>"); k++; }
+                else if (Starts(text, k, HeaderFooter.PAGES)) { Flush(); Field("NUMPAGES"); k += HeaderFooter.PAGES.Length; }
+                else if (Starts(text, k, HeaderFooter.PAGE)) { Flush(); Field("PAGE"); k += HeaderFooter.PAGE.Length; }
+                else buf.Append(text[k++]);
+            }
+            Flush();
+            return p.Append("</w:p>").ToString();
+        }
+
+        private static bool Starts(string s, int at, string token) =>
+            at + token.Length <= s.Length && string.Compare(s, at, token, 0, token.Length, StringComparison.OrdinalIgnoreCase) == 0;
+    }
+
     internal static class TextDiff
     {
         private const int MAX_D = 1500;

@@ -178,7 +178,7 @@ namespace DepupOfficeDesktop.Forms
             };
             int words = _doc.AllParas().Sum(p => CountWords(p.Text));
             _statusLbl.Text = $"{size} {(pg.Landscape || pg.W > pg.H ? "lanskap" : "potret")}     {words:N0} kata     Bahasa Indonesia";
-            _statusBar.RightText = "Ctrl + roda mouse untuk zoom";
+            UpdateHint();
             _statusBar.SetZoom((int)Math.Round(_zoom * 100));
         }
 
@@ -289,6 +289,7 @@ namespace DepupOfficeDesktop.Forms
             M("bul", list && _doc.IsBulletList(eff.NumId)); M("num", list && !_doc.IsBulletList(eff.NumId));
             int al = eff.Align ?? 0;
             for (int i = 0; i < 4; i++) M("a" + i, al == i);
+            UpdateHint();   // tautan di kursor: alamatnya di bilah status
         }
 
         // ================================================================ menutup, pintasan keyboard, roda mouse
@@ -323,8 +324,14 @@ namespace DepupOfficeDesktop.Forms
                 case Keys.Control | Keys.OemCloseBrackets: StepFont(1); return true;
                 case Keys.Control | Keys.OemOpenBrackets: StepFont(-1); return true;
                 case Keys.Control | Keys.H: ShowFindReplace(true); return true;
+                case Keys.Control | Keys.K:
+                    // fokus di pita / kanvas: tautan di kursor dokumen terakhir; di isian lain (mis. kotak cari) tombolnya dibiarkan
+                    if (ActiveControlDeep() is ParaBox lb) { LinkDialog(lb); return true; }
+                    if (ActiveControlDeep() is not TextBoxBase and not ComboBox && _current is { IsDisposed: false }) { LinkDialog(); return true; }
+                    break;
                 case Keys.Control | Keys.S: Save(); return true;
                 case Keys.Control | Keys.Shift | Keys.S: SaveAs(); return true;
+                case Keys.Control | Keys.P: PrintDoc(); return true;
                 case Keys.Control | Keys.Z: Undo(); return true;
                 case Keys.Control | Keys.Y: case Keys.Control | Keys.Shift | Keys.Z: Redo(); return true;
                 case Keys.Control | Keys.B: ToggleChar(c => c.B == true, (c, v) => c with { B = v }); return true;

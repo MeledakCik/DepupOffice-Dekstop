@@ -57,6 +57,8 @@ namespace DepupOfficeDesktop.Forms
         public event Action<Control>? Removing;
         /// <summary>Klik kiri di kertas atau kanvas yang tidak mengenai kontrol blok (titik dalam koordinat kontrol ini).</summary>
         public event Action<Point>? EmptyClick;
+        /// <summary>Kertas selesai digambar (kontrol blok tergambar di atasnya): tempat menggambar isi margin, mis. header dan footer.</summary>
+        public event PaintEventHandler? PaperPainted;
 
         /// <param name="units">Satuan tampilan urut dokumen; dibandingkan per referensi, jadi satuan yang sama harus objek yang sama.</param>
         /// <param name="make">Buat kontrol satuan.</param>
@@ -584,6 +586,7 @@ namespace DepupOfficeDesktop.Forms
             if (right <= vis.Right) g.DrawLine(pen, right, vis.Top, right, vis.Bottom - 1);
             if (paper.Top >= vis.Top) g.DrawLine(pen, paper.Left, paper.Top, right, paper.Top);
             if (bottom <= vis.Bottom) g.DrawLine(pen, paper.Left, bottom, right, bottom);
+            PaperPainted?.Invoke(this, e);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)

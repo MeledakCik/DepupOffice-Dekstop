@@ -334,6 +334,16 @@ namespace DepupOfficeDesktop.Controls
                         Letter("A", FontStyle.Bold, acc, 0.5f);
                         return;
                     }
+                case "header_footer":
+                    {
+                        // halaman dengan pita aksen di atas & bawah (header dan footer), dua baris teks di tengah
+                        var rr = R(0.18f, 0.06f, 0.64f, 0.88f);
+                        g.DrawRectangle(pen, rr.X, rr.Y, rr.Width, rr.Height);
+                        g.FillRectangle(accBr, R(0.28f, 0.15f, 0.44f, 0.1f));
+                        g.FillRectangle(accBr, R(0.28f, 0.75f, 0.44f, 0.1f));
+                        L(pen, 0.3f, 0.42f, 0.7f, 0.42f); L(pen, 0.3f, 0.58f, 0.6f, 0.58f);
+                        return;
+                    }
                 case "page_break":
                     g.DrawRectangle(pen, R(0.2f, 0.04f, 0.6f, 0.3f).X, R(0.2f, 0.04f, 0.6f, 0.3f).Y, s * 0.6f, s * 0.3f);
                     g.DrawRectangle(pen, R(0.2f, 0.66f, 0.6f, 0.3f).X, R(0.2f, 0.66f, 0.6f, 0.3f).Y, s * 0.6f, s * 0.3f);

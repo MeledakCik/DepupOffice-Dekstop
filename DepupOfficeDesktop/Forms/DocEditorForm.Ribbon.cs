@@ -129,6 +129,7 @@ namespace DepupOfficeDesktop.Forms
             _vp.Keep = c => c.ContainsFocus || (_current is { IsDisposed: false } cur && c.Contains(cur));
             _vp.Removing += c => { if (_current != null && (ReferenceEquals(c, _current) || c.Contains(_current))) _current = null; };
             _vp.EmptyClick += OnPaperClick;
+            HookHeaderFooter();
             // paragraf raksasa: kotaknya setinggi layar, jadi ikut berubah saat jendela diubah ukurannya
             _vp.Resize += (s, e) => { foreach (var c in _vp.LiveControls()) if (c is ParaHost { Box: { Windowed: true } b }) b.RefitWindow(); };
 
@@ -201,6 +202,10 @@ namespace DepupOfficeDesktop.Forms
                     page.Group("Ilustrasi")
                         .Large(Btn("image", "Gambar", "Sisipkan gambar dari berkas", InsertImage, OfficeButtonKind.Large))
                         .Large(Btn("sign", "Tanda\ntangan", "Sisipkan tanda tangan / stempel dari pustaka", InsertSignature, OfficeButtonKind.Large));
+                    page.Group("Tautan").Large(Btn("link", "Tautan", "Sisipkan atau ubah tautan web / email (Ctrl+K)", () => LinkDialog(), OfficeButtonKind.Large));
+                    page.Group("Header & footer")
+                        .Large(Btn("header_footer", "Header &\nfooter", "Teks di bagian atas dan bawah setiap halaman", () => HeaderFooterDialog(), OfficeButtonKind.Large))
+                        .Large(Btn("page_number", "Nomor\nhalaman", "Tambahkan nomor halaman", PageNumberMenu, OfficeButtonKind.Large, menu: true));
                     break;
                 case 2:   // Tata letak
                     page.Group("Pengaturan halaman")
@@ -235,7 +240,8 @@ namespace DepupOfficeDesktop.Forms
             var m = new ContextMenuStrip { Font = Theme.FontBody(10f) };
             m.Items.Add("Simpan\tCtrl+S", DepupIcons.Render("download", Theme.S(18), Theme.TEXT), (s, e) => Save());
             m.Items.Add("Simpan sebagai…\tCtrl+Shift+S", null, (s, e) => SaveAs());
-            m.Items.Add("Pratinjau, cetak & ekspor PDF…", DepupIcons.Render("pdf", Theme.S(18), Theme.TEXT), (s, e) => PreviewDoc());
+            m.Items.Add("Cetak…\tCtrl+P", DepupIcons.Render("print", Theme.S(18), Theme.TEXT), (s, e) => PrintDoc());
+            m.Items.Add("Pratinjau & ekspor PDF…", DepupIcons.Render("pdf", Theme.S(18), Theme.TEXT), (s, e) => PreviewDoc());
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Pengaturan halaman…", null, (s, e) => PageSetupDialog());
             m.Items.Add(new ToolStripSeparator());

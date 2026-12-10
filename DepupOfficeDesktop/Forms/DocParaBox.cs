@@ -40,7 +40,26 @@ namespace DepupOfficeDesktop.Forms
         protected override void WndProc(ref Message m)
         {
             // menu klik kanan dibuat saat pertama dibutuhkan: kotak paragraf dibuat dan dibuang terus selama menggulir
-            const int WM_CONTEXTMENU = 0x007B, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONDBLCLK = 0x0203;
+            const int WM_CONTEXTMENU = 0x007B, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONDBLCLK = 0x0203, WM_RBUTTONDOWN = 0x0204, WM_SETCURSOR = 0x0020;
+            if (m.Msg == WM_LBUTTONDOWN && (ModifierKeys & Keys.Control) != 0 && LinkAt(PointOf(m.LParam)) is { } link)
+            {
+                // Ctrl+klik membuka tautan seperti Word; kursor dan pilihan tidak berubah
+                _forwarded = null;
+                _ed.OpenLink(link);
+                return;
+            }
+            if (m.Msg == WM_SETCURSOR && (ModifierKeys & Keys.Control) != 0 && ((long)m.LParam & 0xFFFF) == 1 && LinkAt(PointToClient(Cursor.Position)) != null)
+            {
+                Cursor.Current = Cursors.Hand;   // menunjuk tautan sambil menahan Ctrl
+                m.Result = (IntPtr)1;
+                return;
+            }
+            if (m.Msg == WM_RBUTTONDOWN && IsHandleCreated && TextLength > 0)
+            {
+                // klik kanan di luar pilihan memindah kursor ke titik itu (seperti Word): menu tautan berlaku untuk teks yang diklik
+                int hit = CaretIndexAt(PointOf(m.LParam));
+                if (hit < SelectionStart || hit > SelectionStart + SelectionLength) Select(hit, 0);
+            }
             if (m.Msg == WM_CONTEXTMENU && ContextMenuStrip == null && !IsDisposed) ContextMenuStrip = BuildMenu();
             if (m.Msg == WM_LBUTTONDOWN && _forwarded is { } fw)
             {
@@ -247,6 +266,17 @@ namespace DepupOfficeDesktop.Forms
             m.Items.Add("Potong", null, (s, e) => { _ed.TypingSnapshot(); Cut(); });
             m.Items.Add("Salin", null, (s, e) => Copy());
             m.Items.Add("Tempel", null, (s, e) => _ed.PasteText(this));
+            m.Items.Add(new ToolStripSeparator());
+            var link = new ToolStripMenuItem("Tautan…", null, (s, e) => _ed.BeginInvoke(new Action(() => _ed.LinkDialog(this)))) { ShortcutKeyDisplayString = "Ctrl+K" };
+            var open = new ToolStripMenuItem("Buka tautan", null, (s, e) => { if (LinkAtCaret() is { } u) _ed.OpenLink(u); });
+            var unlink = new ToolStripMenuItem("Hapus tautan", null, (s, e) => _ed.RemoveLinkAt(this));
+            m.Items.AddRange(new ToolStripItem[] { link, open, unlink });
+            m.Opening += (s, e) =>
+            {
+                bool on = LinkAtCaret() != null;
+                link.Text = on ? "Ubah tautan…" : "Tautan…";
+                open.Visible = unlink.Visible = on;
+            };
             if (Table != null && Cell != null)
             {
                 var row = Table.Rows.First(r => r.Cells.Contains(Cell));
@@ -491,12 +521,19 @@ namespace DepupOfficeDesktop.Forms
             var d = TextDiff.Align(old, now);
             var nf = new CharFmt[now.Length];
             for (int k = 0; k < old.Length; k++) { int j = d.OldToNew[k]; if (j >= 0 && j < nf.Length) nf[j] = k < Para.Fmts.Length ? Para.Fmts[k] : CharFmt.EMPTY; }
-            var typed = new List<(int, int)>();
+            var typed = new List<(int, int, CharFmt)>();
             foreach (var ins in d.Inserts)
             {
                 CharFmt inherit = TypingFormat ?? (ins.At > 0 && ins.At - 1 < Para.Fmts.Length ? Para.Fmts[ins.At - 1] : Para.Fmts.Length > 0 ? Para.Fmts[0] : CharFmt.EMPTY);
+                bool restyle = TypingFormat != null;
+                if (TypingFormat == null && inherit.Link is { } link && AtLinkEdge(d.OldToNew, ins.At, link))
+                {
+                    // mengetik tepat sesudah / sebelum tautan: teks baru bukan bagian tautan dan tampil seperti teks biasa
+                    inherit = _ed.PlainLook(inherit, Para.Pf);
+                    restyle = true;
+                }
                 for (int j = ins.From; j < ins.To && j < nf.Length; j++) nf[j] = inherit;
-                if (TypingFormat != null) typed.Add((ins.From, ins.To - ins.From));
+                if (restyle) typed.Add((ins.From, ins.To - ins.From, inherit));
             }
             for (int j = 0; j < nf.Length; j++) nf[j] ??= CharFmt.EMPTY;
             Para.Text = now; Para.Fmts = nf;
@@ -504,12 +541,95 @@ namespace DepupOfficeDesktop.Forms
             {
                 _suppress = true;
                 int ss = SelectionStart;
-                foreach (var (s, l) in typed) ApplyRun(s, l, Base.Over(TypingFormat));
+                foreach (var (s, l, f) in typed) ApplyRun(s, l, Base.Over(f));
                 Select(ss, 0);
                 _suppress = false;
             }
             _ed.MarkDirty();
         }
+
+        // ---------------------------------------------------------------- tautan
+        /// <summary>Sisipan murni (tanpa huruf terhapus di sebelahnya) di awal atau akhir tautan, bukan di tengahnya.</summary>
+        private bool AtLinkEdge(int[] oldToNew, int at, string link)
+        {
+            int n = oldToNew.Length;
+            if ((at > 0 && at - 1 < n && oldToNew[at - 1] < 0) || (at < n && oldToNew[at] < 0)) return false;   // mengganti teks tautan: tetap tautan
+            bool prevIn = at > 0 && at - 1 < Para.Fmts.Length && Para.Fmts[at - 1].Link == link;
+            bool nextIn = at < n && at < Para.Fmts.Length && Para.Fmts[at].Link == link;
+            return !(prevIn && nextIn);
+        }
+
+        /// <summary>Tujuan tautan di kursor (huruf di kiri kursor, atau di kanannya di awal tautan), atau di seluruh pilihan.</summary>
+        internal string? LinkAtCaret() => LinkRangeAt(SelectionStart, SelectionLength)?.Url;
+
+        /// <summary>Tautan utuh (huruf berurutan dengan tujuan sama) yang memuat kursor, atau yang mencakup seluruh pilihan.</summary>
+        internal (int Start, int Length, string Url)? LinkRangeAt(int start, int length)
+        {
+            var f = Para.Fmts;
+            int n = Math.Min(Para.Text.Length, f.Length);
+            int probe;
+            if (length > 0)
+            {
+                probe = start;
+                if (probe < 0 || probe >= n || f[probe].Link is not { } u) return null;
+                for (int i = start; i < Math.Min(n, start + length); i++) if (f[i].Link != u) return null;
+            }
+            else probe = start > 0 && start - 1 < n && f[start - 1].Link != null ? start - 1 : start >= 0 && start < n && f[start].Link != null ? start : -1;
+            if (probe < 0 || probe >= n || f[probe].Link is not { } url) return null;
+            int a = probe, e = probe + 1;
+            while (a > 0 && f[a - 1].Link == url) a--;
+            while (e < n && f[e].Link == url) e++;
+            return (a, e - a, url);
+        }
+
+        /// <summary>Tujuan tautan di bawah titik (koordinat kotak ini); null bila titik itu bukan di atas huruf bertautan.</summary>
+        internal string? LinkAt(Point p)
+        {
+            if (!IsHandleCreated || TextLength == 0) return null;
+            int i = GetCharIndexFromPosition(p);
+            if (i < 0 || i >= Para.Text.Length || i >= Para.Fmts.Length || Para.Fmts[i].Link is not { } url) return null;
+            var a = GetPositionFromCharIndex(i);
+            int h = Math.Max(Font.Height, (int)Math.Ceiling(MakeFont(Base.Over(Para.Fmts[i]), _ed.Zoom).GetHeight()));
+            if (p.Y < a.Y || p.Y > a.Y + h) return null;
+            int right = a.X + h;
+            if (i + 1 < TextLength) { var b = GetPositionFromCharIndex(i + 1); if (b.Y == a.Y) right = b.X; }
+            return p.X >= a.X - 1 && p.X <= right + 1 ? url : null;
+        }
+
+        /// <summary>Ganti teks dan format satu rentang sekaligus (sisip / ubah tautan); kursor ke akhir teks baru.</summary>
+        internal void ReplaceRange(int start, int length, string text, CharFmt[] fmts)
+        {
+            var t = Para.Text;
+            start = Math.Clamp(start, 0, t.Length);
+            length = Math.Clamp(length, 0, t.Length - start);
+            var f = Para.Fmts.Length >= t.Length ? Para.Fmts : Para.Fmts.Concat(Enumerable.Repeat(CharFmt.EMPTY, t.Length - Para.Fmts.Length)).ToArray();
+            var mid = Enumerable.Range(0, text.Length).Select(i => i < fmts.Length ? fmts[i] : fmts.Length > 0 ? fmts[^1] : CharFmt.EMPTY);
+            Para.Text = t[..start] + text + t[(start + length)..];
+            Para.Fmts = f.Take(start).Concat(mid).Concat(f.Skip(start + length).Take(t.Length - start - length)).ToArray();
+            TypingFormat = null;
+            RenderAll();
+            Select(start + text.Length, 0);
+            (Parent as ParaHost)?.UpdateLabel();
+        }
+
+        /// <summary>Posisi kursor terdekat dari titik, seperti klik kiri: sebelum atau sesudah huruf di bawahnya (juga di ujung baris).</summary>
+        private int CaretIndexAt(Point p)
+        {
+            int n = Math.Min(TextLength, Para.Text.Length);
+            int i = Math.Clamp(GetCharIndexFromPosition(p), 0, n);
+            if (i >= n) return n;
+            var a = GetPositionFromCharIndex(i);
+            int w;
+            if (i + 1 < n && GetPositionFromCharIndex(i + 1) is var b && b.Y == a.Y) w = b.X - a.X;
+            else
+            {
+                var f = i < Para.Fmts.Length ? Base.Over(Para.Fmts[i]) : Base;
+                w = TextRenderer.MeasureText(Para.Text[i].ToString(), MakeFont(f, _ed.Zoom), Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+            }
+            return p.X > a.X + w / 2 && Para.Text[i] != '\n' ? i + 1 : i;
+        }
+
+        private static Point PointOf(IntPtr lParam) => new((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF));
 
         // ---------------------------------------------------------------- format seleksi
         public CharFmt FormatAtCaret()
