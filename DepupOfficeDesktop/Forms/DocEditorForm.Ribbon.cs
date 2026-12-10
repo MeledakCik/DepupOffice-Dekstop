@@ -31,6 +31,63 @@ namespace DepupOfficeDesktop.Forms
 
         private OfficeButton IconBtn(string glyph, string tip, Action act, bool menu = false) => Btn(glyph, "", tip, act, OfficeButtonKind.Icon, menu);
 
+        // ---- galeri gaya: ubin bergaya pratinjau + menu semua gaya
+        private readonly Dictionary<StdStyle, OfficeButton> _styleTiles = new();
+        private OfficeButton? _styleMore;
+        private StdStyle _caretStyle;
+
+        /// <summary>Huruf pratinjau tiap gaya di pita & menu (meniru tampilan gayanya di dokumen).</summary>
+        private static Font StylePreviewFont(StdStyle s) => s switch
+        {
+            StdStyle.Title => Theme.FontBody(10.5f),
+            StdStyle.Subtitle => Theme.FontBody(9f, FontStyle.Italic),
+            StdStyle.H1 => Theme.FontBody(10f, FontStyle.Bold),
+            StdStyle.H2 => Theme.FontBody(9.25f, FontStyle.Bold),
+            StdStyle.H3 => Theme.FontBody(9f, FontStyle.Bold),
+            StdStyle.Quote => Theme.FontBody(9f, FontStyle.Italic),
+            _ => Theme.FontBody(9f),
+        };
+
+        private OfficeButton StyleTile(StdStyle s)
+        {
+            string label = StdStyles.Label(s);
+            var b = Btn("", label, "Gaya " + label, () => ApplyStyle(s));
+            b.Font = StylePreviewFont(s);
+            b.Size = b.GetPreferredSize(Size.Empty);
+            b.Checked = s == _caretStyle;
+            _styleTiles[s] = b;
+            return b;
+        }
+
+        private void ShowStyleMenu()
+        {
+            var m = new ContextMenuStrip();
+            foreach (StdStyle s in Enum.GetValues(typeof(StdStyle)))
+            {
+                var st = s;
+                m.Items.Add(new ToolStripMenuItem(StdStyles.Label(st), null, (_, _) => { ApplyStyle(st); _current?.Focus(); })
+                {
+                    Font = StylePreviewFont(st), Checked = st == _caretStyle
+                });
+            }
+            m.Closed += (s, e) => BeginInvoke(new Action(m.Dispose));
+            var anchor = _styleMore ?? (Control)this;
+            m.Show(anchor, new Point(0, anchor.Height));
+        }
+
+        /// <summary>Sorot ubin gaya paragraf di kursor; gaya di luar ubin tampil di tombol "Gaya lain".</summary>
+        private void MarkStyle(StdStyle s)
+        {
+            _caretStyle = s;
+            foreach (var (k, b) in _styleTiles) if (!b.IsDisposed) b.Checked = k == s;
+            if (_styleMore is { IsDisposed: false } more)
+            {
+                bool other = !_styleTiles.ContainsKey(s);
+                more.Text = other ? StdStyles.Label(s) : "Gaya lain";
+                more.Checked = other;
+            }
+        }
+
         private OfficeButton Mark(string key, OfficeButton b) { _marks[key] = b; return b; }
 
         private void BuildUi()
@@ -40,15 +97,13 @@ namespace DepupOfficeDesktop.Forms
             _titleLbl = new Label { AutoSize = true, Font = Theme.FontHead(12f), ForeColor = Theme.TEXT, UseMnemonic = false };
             var top = new OfficeHeader(OfficeApp.Word, _titleLbl, Close);
             top.AddQuick("save", "Simpan (Ctrl+S)", () => Save());
-            top.AddQuick("undo", "Urungkan (Ctrl+Z)", Undo);
-            top.AddQuick("redo", "Ulangi (Ctrl+Y)", Redo);
+            _undoBtn = top.AddQuick("undo", "Urungkan (Ctrl+Z)", Undo);
+            _redoBtn = top.AddQuick("redo", "Ulangi (Ctrl+Y)", Redo);
+            PaintUndo();
             top.AddAction("Pratinjau / PDF", "Pratinjau cetak & ekspor PDF", false, PreviewDoc);
             top.AddAction("Simpan", "Simpan (Ctrl+S)", true, () => Save());
 
-            // ---- kotak pilihan gaya, huruf, ukuran (tetap hidup di tab Beranda)
-            _cmbStyle = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(132), Font = Theme.FontBody(9f), FlatStyle = FlatStyle.System, AccessibleName = "Gaya paragraf" };
-            foreach (StdStyle s in Enum.GetValues(typeof(StdStyle))) _cmbStyle.Items.Add(StdStyles.Label(s));
-            _cmbStyle.SelectionChangeCommitted += (s, e) => { ApplyStyle((StdStyle)_cmbStyle.SelectedIndex); _current?.Focus(); };
+            // ---- kotak pilihan huruf & ukuran (tetap hidup di tab Beranda)
             _cmbFont = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(150), Font = Theme.FontBody(9f), FlatStyle = FlatStyle.System, AccessibleName = "Jenis huruf" };
             _cmbFont.Items.AddRange(new object[] { "Calibri", "Arial", "Times New Roman", "Cambria", "Georgia", "Verdana", "Tahoma", "Segoe UI", "Garamond", "Book Antiqua", "Century Gothic", "Comic Sans MS", "Courier New", "Bookman Old Style" });
             _cmbFont.SelectionChangeCommitted += (s, e) => { if (_cmbFont.SelectedItem is string f) ApplyChar(c => c with { Font = f }); _current?.Focus(); };
@@ -59,7 +114,7 @@ namespace DepupOfficeDesktop.Forms
             _cmbSize.SelectionChangeCommitted += (s, e) => BeginInvoke(new Action(() => { SetSize(); _current?.Focus(); }));
             _cmbSize.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SetSize(); _current?.Focus(); } };
 
-            _ribbon = new OfficeRibbon(OfficeApp.Word, new[] { "Beranda", "Sisipkan", "Tata Letak", "Tinjau", "Tampilan" }, BuildRibbonTab);
+            _ribbon = new OfficeRibbon(OfficeApp.Word, new[] { "Beranda", "Sisipkan", "Tata letak", "Tinjau", "Tampilan" }, BuildRibbonTab);
             _ribbon.FileMenuRequested += _ => ShowFileMenu();
             _ribbon.TabChanged += _ => SyncToolbar();
 
@@ -94,11 +149,11 @@ namespace DepupOfficeDesktop.Forms
             switch (tab)
             {
                 case 0:   // Beranda
-                    page.Group("Papan Klip")
+                    page.Group("Papan klip")
                         .Large(Btn("paste", "Tempel", "Tempel (Ctrl+V)", () => { if (_current != null) PasteText(_current); }, OfficeButtonKind.Large))
                         .Stack(Btn("cut", "Potong", "Potong (Ctrl+X)", () => { if (_current is { } b && b.SelectionLength > 0) { TypingSnapshot(); b.Cut(); MarkDirty(); } }),
                                Btn("copy", "Salin", "Salin (Ctrl+C)", () => { if (_current is { } b && b.SelectionLength > 0) b.Copy(); }),
-                               Btn("format_clear", "Hapus Format", "Hapus format karakter", () => ApplyChar(_ => CharFmt.EMPTY)));
+                               Btn("format_clear", "Hapus format", "Hapus format karakter", () => ApplyChar(_ => CharFmt.EMPTY)));
                     var color = IconBtn("font_color", "Warna teks", PickColor, menu: true); color.Swatch = Color.FromArgb(0xC0, 0, 0);
                     var hl = IconBtn("highlight", "Warna stabilo", PickHighlight, menu: true); hl.Swatch = Color.FromArgb(0xFF, 0xE6, 0x00);
                     page.Group("Font").Rows(
@@ -129,31 +184,30 @@ namespace DepupOfficeDesktop.Forms
                             Mark("a2", IconBtn("align_right", "Rata kanan (Ctrl+R)", () => ApplyPara(p => p with { Align = 2 }))),
                             Mark("a3", IconBtn("align_justify", "Rata kiri-kanan (Ctrl+J)", () => ApplyPara(p => p with { Align = 3 }))),
                         });
+                    // galeri gaya seperti Word: tiap ubin digambar dengan gayanya sendiri, gaya di kursor disorot
+                    _styleTiles.Clear();
+                    _styleMore = Btn("", "Gaya lain", "Semua gaya paragraf", ShowStyleMenu, menu: true);
                     page.Group("Gaya").Rows(
-                        new Control[] { _cmbStyle },
-                        new Control[]
-                        {
-                            Btn("", "Judul 1", "Gaya Judul 1", () => { ApplyStyle(StdStyle.H1); }),
-                            Btn("", "Judul 2", "Gaya Judul 2", () => { ApplyStyle(StdStyle.H2); }),
-                            Btn("", "Normal", "Gaya Normal", () => { ApplyStyle(StdStyle.Normal); }),
-                        });
+                        new Control[] { StyleTile(StdStyle.Normal), StyleTile(StdStyle.H1), StyleTile(StdStyle.H2) },
+                        new Control[] { StyleTile(StdStyle.Title), _styleMore });
+                    MarkStyle(_caretStyle);
                     page.Group("Pengeditan").Stack(
                         Btn("find", "Cari", "Cari (Ctrl+F)", () => ShowFindReplace(false)),
                         Btn("replace", "Ganti", "Ganti (Ctrl+H)", () => ShowFindReplace(true)));
                     break;
                 case 1:   // Sisipkan
-                    page.Group("Halaman").Large(Btn("page_break", "Pemisah\nHalaman", "Sisipkan pemisah halaman (Ctrl+Enter)", InsertPageBreak, OfficeButtonKind.Large));
+                    page.Group("Halaman").Large(Btn("page_break", "Pemisah\nhalaman", "Sisipkan pemisah halaman (Ctrl+Enter)", InsertPageBreak, OfficeButtonKind.Large));
                     page.Group("Tabel").Large(Btn("table", "Tabel", "Sisipkan tabel", InsertTable, OfficeButtonKind.Large));
                     page.Group("Ilustrasi")
                         .Large(Btn("image", "Gambar", "Sisipkan gambar dari berkas", InsertImage, OfficeButtonKind.Large))
-                        .Large(Btn("sign", "Tanda\nTangan", "Sisipkan tanda tangan / stempel dari pustaka", InsertSignature, OfficeButtonKind.Large));
+                        .Large(Btn("sign", "Tanda\ntangan", "Sisipkan tanda tangan / stempel dari pustaka", InsertSignature, OfficeButtonKind.Large));
                     break;
-                case 2:   // Tata Letak
+                case 2:   // Tata letak
                     page.Group("Pengaturan halaman")
                         .Large(Btn("margins", "Margin", "Margin halaman", MarginMenu, OfficeButtonKind.Large, menu: true))
                         .Large(Btn("orientation", "Orientasi", "Potret atau lanskap", OrientationMenu, OfficeButtonKind.Large, menu: true))
                         .Large(Btn("page", "Ukuran", "Ukuran kertas", PaperMenu, OfficeButtonKind.Large, menu: true))
-                        .Large(Btn("page_setup", "Atur\nHalaman", "Ukuran kertas, orientasi & margin", PageSetupDialog, OfficeButtonKind.Large))
+                        .Large(Btn("page_setup", "Atur\nhalaman", "Ukuran kertas, orientasi & margin", PageSetupDialog, OfficeButtonKind.Large))
                         .Large(Btn("page_break", "Pemisah", "Sisipkan pemisah halaman", InsertPageBreak, OfficeButtonKind.Large));
                     page.Group("Paragraf").Stack(
                         Btn("indent_inc", "Tambah indentasi", "Tambah indentasi", () => Indent(1)),
@@ -161,16 +215,16 @@ namespace DepupOfficeDesktop.Forms
                         Btn("line_spacing", "Spasi", "Spasi baris & paragraf", LineSpacingMenu, menu: true));
                     break;
                 case 3:   // Tinjau
-                    page.Group("Pemeriksaan").Large(Btn("word_count", "Jumlah\nKata", "Statistik dokumen", ShowWordCount, OfficeButtonKind.Large));
+                    page.Group("Pemeriksaan").Large(Btn("word_count", "Jumlah\nkata", "Statistik dokumen", ShowWordCount, OfficeButtonKind.Large));
                     page.Group("Ucapan").Large(Btn("volume", "Bacakan", "Bacakan dokumen dengan suara", () =>
                         VoiceReaderManager.ShowVoiceReaderDialog(this, _displayName, string.Join("\n", _doc.AllParas().Select(p => p.Text))), OfficeButtonKind.Large));
-                    page.Group("Lindungi").Large(Btn("lock", "Batasi\nPengeditan", "Kunci dokumen (hanya-baca + password) atau lepas kunci", ProtectMenu, OfficeButtonKind.Large, menu: true));
+                    page.Group("Lindungi").Large(Btn("lock", "Batasi\npengeditan", "Kunci dokumen (hanya-baca + password) atau lepas kunci", ProtectMenu, OfficeButtonKind.Large, menu: true));
                     break;
                 default:  // Tampilan
                     page.Group("Zoom")
                         .Large(Btn("zoom_in", "Zoom", "Pilih tingkat zoom", ZoomMenu, OfficeButtonKind.Large, menu: true))
                         .Large(Btn("zoom_fit", "100%", "Zoom 100%", () => SetZoom(1f), OfficeButtonKind.Large))
-                        .Large(Btn("page", "Lebar\nHalaman", "Paskan lebar halaman dengan jendela", FitPageWidth, OfficeButtonKind.Large));
+                        .Large(Btn("page", "Lebar\nhalaman", "Paskan lebar halaman dengan jendela", FitPageWidth, OfficeButtonKind.Large));
                     page.Group("Pratinjau").Large(Btn("preview", "Pratinjau\n& PDF", "Pratinjau cetak, cetak & ekspor PDF", PreviewDoc, OfficeButtonKind.Large));
                     break;
             }
@@ -291,7 +345,7 @@ namespace DepupOfficeDesktop.Forms
             int noSpace = paras.Sum(p => p.Text.Count(c => !char.IsWhiteSpace(c)));
             int nonEmpty = paras.Count(p => p.Text.Trim().Length > 0);
             Msg.Show(this, $"Kata\t\t\t{words:N0}\nKarakter (tanpa spasi)\t{noSpace:N0}\nKarakter (dengan spasi)\t{chars:N0}\nParagraf\t\t\t{nonEmpty:N0}",
-                "Jumlah Kata", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                "Jumlah kata", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
 

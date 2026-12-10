@@ -36,7 +36,7 @@ namespace DepupOfficeDesktop.Forms
             if (p == null) return null;
             if (ProtectedDoc.IsProtected(p))
             {
-                Msg.Show(this, "Berkas ini adalah Dokumen Terlindungi Depup Office. Buka dulu di Reader, lalu gunakan \"Ekspor PDF Asli\" dengan password guru/pemilik untuk mengolahnya.", "Dokumen Terlindungi", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Msg.Show(this, "Berkas ini adalah Dokumen Terlindungi Depup Office. Buka dulu di Pembaca, lalu gunakan \"Ekspor PDF asli\" dengan password guru/pemilik untuk mengolahnya.", "Dokumen Terlindungi", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return null;
             }
             return PdfEngine.EnsureUnlocked(this, p) ? p : null;
@@ -48,10 +48,10 @@ namespace DepupOfficeDesktop.Forms
 
         private void ProtectedDocFlow()
         {
-            var src = PickPdf("Pilih PDF untuk Dilindungi");
+            var src = PickPdf("Pilih PDF untuk dilindungi");
             if (src == null) return;
             string name = Path.GetFileName(src);
-            using var d = new Dlg("Dokumen Terlindungi", name + " • Pengaturan Keamanan");
+            using var d = new Dlg("Dokumen Terlindungi", name + " • Pengaturan keamanan");
             d.Label("Pilih tingkat keamanan & akses dokumen:", true);
             var chkCover = d.Check("Bungkus Sampul DepUp + enkripsi AES-256-GCM (hanya bisa dibuka di Depup Office dengan kode akses)", true);
             var lblCode = d.Label("Kode akses (dibagikan ke pembaca/murid, min. " + SecurePackage.MIN_CODE_LENGTH + " karakter):");
@@ -61,14 +61,14 @@ namespace DepupOfficeDesktop.Forms
             fCode.MaxLength = SecurePackage.MAX_CODE_LENGTH + 16;
             var btnNewCode = d.SmallButton("Buat kode baru", () => fCode.Text = SecurePackage.GenerateAccessCode());
             d.Row(btnNewCode);
-            var chkUser = d.Check("Kunci dengan Password Pembuka (User Password)", false);
+            var chkUser = d.Check("Kunci dengan password pembuka", false);
             var fUser = d.Field("Password pembuka:", "", true);
             var fUser2 = d.Field("Konfirmasi password pembuka:", "", true);
             fUser.Enabled = fUser2.Enabled = false;
             chkUser.CheckedChanged += (s, e) => fUser.Enabled = fUser2.Enabled = chkUser.Checked;
-            var chkCopy = d.Check("Proteksi Anti-Kopi Teks & Gambar (Read-Only)", true);
-            var chkPrint = d.Check("Proteksi Anti-Cetak (Print Restriction)", true);
-            var chkEdit = d.Check("Proteksi Anti-Edit / Ubah Dokumen", true);
+            var chkCopy = d.Check("Proteksi anti-kopi teks & gambar", true);
+            var chkPrint = d.Check("Proteksi anti-cetak", true);
+            var chkEdit = d.Check("Proteksi anti-edit dokumen", true);
             var chkTeacher = d.Check("Set Password Edit Guru / Pemilik (Master Password)", true);
             var fTeacher = d.Field("Password edit guru (untuk membuka batasan & ekspor PDF asli):", "", true);
             void Sync()
@@ -295,9 +295,9 @@ namespace DepupOfficeDesktop.Forms
                 },
                 ExportOriginal = owner =>
                 {
-                    var t = Ui.AskText(owner, "Ekspor PDF Asli", "Masukkan password guru / pemilik dokumen:", true);
+                    var t = Ui.AskText(owner, "Ekspor PDF asli", "Masukkan password guru / pemilik dokumen:", true);
                     if (t == null) return;
-                    if (!ProtectedDoc.VerifyEditPassword(protectedBytes, t, accessCode)) { Msg.Show(owner, "Password guru/pemilik salah.", "Ekspor PDF Asli", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                    if (!ProtectedDoc.VerifyEditPassword(protectedBytes, t, accessCode)) { Msg.Show(owner, "Password guru/pemilik salah.", "Ekspor PDF asli", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
                     string outPdf = AppStorage.NewOut(AppStorage.BaseName(Path.GetFileName(path)) + "_asli", "pdf");
                     try
                     {
@@ -332,12 +332,12 @@ namespace DepupOfficeDesktop.Forms
 
         private void PageNumberFlow()
         {
-            var src = PickPdf("Pilih PDF untuk Diberi Nomor Halaman");
+            var src = PickPdf("Pilih PDF untuk diberi nomor halaman");
             if (src == null) return;
             int total = PdfEngine.PageCount(src);
             using var d = new Dlg("Penomoran halaman PDF", $"{Path.GetFileName(src)} • {total} halaman");
-            var fmt = d.Choice("Format penomoran", new[] { "Hal X dari Y", "Halaman X", "Hanya Angka (X)" });
-            var pos = d.Choice("Posisi nomor halaman", new[] { "Tengah Bawah", "Kanan Bawah", "Kiri Bawah" });
+            var fmt = d.Choice("Format penomoran", new[] { "Hal X dari Y", "Halaman X", "Hanya angka (X)" });
+            var pos = d.Choice("Posisi nomor halaman", new[] { "Tengah bawah", "Kanan bawah", "Kiri bawah" });
             var head = d.Field("Header teks opsional (atas), mis. Laporan Resmi:");
             var skip = d.Check("Lewati halaman sampul pertama (mulai dari halaman 2)", true);
             d.Label("Nomor ditimpa di atas halaman asli — teks PDF tetap tajam & bisa dicari.", false, Theme.TEAL, 6);
@@ -354,7 +354,7 @@ namespace DepupOfficeDesktop.Forms
 
         private void WatermarkPdfFlow()
         {
-            var src = PickPdf("Pilih PDF untuk Diberi Watermark");
+            var src = PickPdf("Pilih PDF untuk diberi watermark");
             if (src == null) return;
             using var d = new Dlg("Watermark PDF", Path.GetFileName(src));
             var txt = d.Field("Teks watermark:", "RAHASIA");
@@ -379,7 +379,7 @@ namespace DepupOfficeDesktop.Forms
 
         private void RestrictPdfFlow()
         {
-            var src = PickPdf("Pilih PDF untuk Dikunci Hak Aksesnya");
+            var src = PickPdf("Pilih PDF untuk dikunci hak aksesnya");
             if (src == null) return;
             using var d = new Dlg("Proteksi anti-kopi & anti-cetak", Path.GetFileName(src));
             d.Label("Dokumen tetap bisa dibuka tanpa password. Izin di bawah disimpan di dalam PDF (terenkripsi AES-256):");
@@ -400,7 +400,7 @@ namespace DepupOfficeDesktop.Forms
 
         private void PasswordPdfFlow()
         {
-            var src = PickPdf("Pilih PDF untuk Dikunci Password");
+            var src = PickPdf("Pilih PDF untuk dikunci dengan password");
             if (src == null) return;
             using var d = new Dlg("Kunci PDF dengan password (AES-256)", Path.GetFileName(src) + " • tanpa mengubah halaman jadi gambar");
             var p1 = d.Field("Password pembuka:", "", true);
@@ -450,7 +450,7 @@ namespace DepupOfficeDesktop.Forms
 
         private void PdfToWordFlow()
         {
-            var src = PickPdf("Pilih PDF untuk Diubah ke Word");
+            var src = PickPdf("Pilih PDF untuk diubah ke Word");
             if (src == null) return;
             string outDocx = AppStorage.NewOut(AppStorage.BaseName(Path.GetFileName(src)), "docx");
             PdfEngine.ClearOcrError();
@@ -557,7 +557,7 @@ namespace DepupOfficeDesktop.Forms
             var date = d.Field("Tanggal:", DateTime.Now.ToString("dd/MM/yyyy"));
             var cust = d.Field("Nama pembeli / pelanggan:", "Bpk. Pelanggan");
             d.Label("Daftar barang / jasa (Qty & harga angka saja):", true, null, 8);
-            var g = Grid(d, new[] { "Nama Barang / Jasa", "Qty", "Harga Satuan" }, new[] { new[] { "Barang A", "2", "25000" }, new[] { "Jasa Service", "1", "100000" } });
+            var g = Grid(d, new[] { "Nama barang / jasa", "Qty", "Harga satuan" }, new[] { new[] { "Barang A", "2", "25000" }, new[] { "Jasa Service", "1", "100000" } });
             var totalLbl = d.Label("", true, Theme.ACCENT_LIGHT);
             List<InvoiceItem> Items() => GridRows(g).Select(r => new InvoiceItem(r[0], int.TryParse(r.ElementAtOrDefault(1), out var q) ? q : 0, ParseMoney(r.ElementAtOrDefault(2) ?? "")))
                                                     .Where(i => i.Name.Length > 0 && i.Qty > 0).ToList();
@@ -593,7 +593,7 @@ namespace DepupOfficeDesktop.Forms
             var title = d.Field("Judul katalog:", "Katalog Produk Olshop");
             var contact = d.Field("Nama toko & kontak:", "Toko Usaha • WA: 08123456789");
             d.Label("Daftar produk (kolom Foto berisi lokasi berkas; klik ganda sel Foto untuk memilih):", true, null, 8);
-            var g = Grid(d, new[] { "Nama Produk", "Harga / Subjudul", "Deskripsi", "Foto" }, Array.Empty<string[]>(), 240);
+            var g = Grid(d, new[] { "Nama produk", "Harga / subjudul", "Deskripsi", "Foto" }, Array.Empty<string[]>(), 240);
             g.Columns[3].FillWeight = 60;
             g.CellDoubleClick += (s, e) =>
             {
@@ -627,7 +627,7 @@ namespace DepupOfficeDesktop.Forms
             var title = d.Field("Judul perencana:", "Jadwal Kerja & Agenda");
             var owner = d.Field("Nama / tim penanggung jawab:", "Tim Operasional");
             d.Label("Daftar kegiatan & agenda:", true, null, 8);
-            var g = Grid(d, new[] { "Hari / Waktu", "Tugas / Kegiatan", "Catatan" }, new[]
+            var g = Grid(d, new[] { "Hari / waktu", "Tugas / kegiatan", "Catatan" }, new[]
             {
                 new[] { "Senin, 08:00", "Rapat Evaluasi", "Dir. Operasional" },
                 new[] { "Selasa, 10:00", "Review Dokumen & Laporan", "Tim Admin" },
@@ -662,7 +662,7 @@ namespace DepupOfficeDesktop.Forms
             var prod = d.Field("Nama produk:", "Kopi Susu Gula Aren");
             var code = d.Field("Kode barcode / SKU:", auto);
             var price = d.Field("Harga produk:", "Rp 18.000");
-            var fmt = d.Choice("Format barcode", new[] { "Code 128 (huruf & angka)", "EAN-13 (12–13 digit)", "QR Code" });
+            var fmt = d.Choice("Format barcode", new[] { "Code 128 (huruf & angka)", "EAN-13 (12–13 digit)", "Kode QR" });
             Bitmap? tag = null;
             Barcode1D.Format F() => fmt.SelectedIndex switch { 1 => Barcode1D.Format.Ean13, 2 => Barcode1D.Format.Qr, _ => Barcode1D.Format.Code128 };
             var err = d.Label("", false, Theme.RED, 0);
@@ -756,7 +756,7 @@ namespace DepupOfficeDesktop.Forms
             string name = Path.GetFileName(src);
             using var d = new Dlg("Grafik & chart Excel", $"{name} • {series.Count} data", 720, 760);
             var pb = d.Add(new PictureBox { Height = SS(360), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle });
-            var type = d.Choice("Jenis grafik", new[] { "Grafik Batang", "Grafik Lingkaran", "Grafik Garis" });
+            var type = d.Choice("Jenis grafik", new[] { "Grafik batang", "Grafik lingkaran", "Grafik garis" });
             void Draw() { var old = pb.Image; pb.Image = BizGenerators.ChartBitmap(series, type.SelectedIndex, name, 1200, 750); old?.Dispose(); }
             type.SelectedIndexChanged += (s, e) => Draw(); Draw();
             d.Action("Simpan PDF laporan", true, () =>
@@ -843,9 +843,9 @@ namespace DepupOfficeDesktop.Forms
             Bitmap? stamp = null;
             var stLbl = d.Label("Atau gunakan stempel / logo toko: belum dipilih");
             d.Row(d.SmallButton("Pilih stempel / logo…", () => { stamp?.Dispose(); stamp = Ui.PickStamp(d); stLbl.Text = stamp != null ? "Stempel / logo toko siap ditempel ✓ (teks diabaikan)" : "Atau gunakan stempel / logo toko: belum dipilih"; }));
-            var pos = d.Choice("Posisi", new[] { "Kanan Bawah", "Tengah", "Kanan Atas", "Kiri Bawah" });
+            var pos = d.Choice("Posisi", new[] { "Kanan bawah", "Tengah", "Kanan atas", "Kiri bawah" });
             var op = d.Choice("Ketebalan", new[] { "Samar", "Sedang", "Tebal" }, 2);
-            d.Action($"Terapkan ke {files.Length} Foto", true, () =>
+            d.Action($"Terapkan ke {files.Length} foto", true, () =>
             {
                 string text = txt.Text.Trim();
                 if (stamp == null && text.Length == 0) { Theme.Toast(d, "Isi teks atau pilih stempel"); return; }

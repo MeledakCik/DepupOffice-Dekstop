@@ -233,6 +233,25 @@ namespace DepupOfficeDesktop.Controls
                 case "case": Letter("Aa", FontStyle.Regular, ink, 0.62f); return;
                 case "sum": Letter("Σ", FontStyle.Bold, ink, 0.86f); return;
                 case "fx": Letter("fx", FontStyle.Italic | FontStyle.Bold, ink, 0.66f); return;
+                case "currency": Letter("Rp", FontStyle.Bold, ink, 0.56f); return;
+                case "percent": Letter("%", FontStyle.Bold, ink, 0.78f); return;
+                case "thousands": Letter("000", FontStyle.Bold, ink, 0.44f); return;
+                case "dec_inc":
+                case "dec_dec":
+                    {
+                        // ".0 → .00" (tambah) / ".00 → .0" (kurangi) dengan panah aksen, seperti tombol desimal Excel
+                        bool inc = name == "dec_inc";
+                        using var f = new Font("Segoe UI", Math.Max(5f, s * 0.36f), FontStyle.Bold, GraphicsUnit.Pixel);
+                        var hint = g.TextRenderingHint;
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                        g.DrawString(inc ? ".0" : ".00", f, inkBr, P(0.3f, 0.02f), StringFormat.GenericTypographic);
+                        g.DrawString(inc ? ".00" : ".0", f, inkBr, P(0.3f, 0.5f), StringFormat.GenericTypographic);
+                        g.TextRenderingHint = hint;
+                        L(accPen, 0.14f, 0.24f, 0.14f, 0.78f);
+                        L(accPen, 0.04f, 0.66f, 0.14f, 0.8f);
+                        L(accPen, 0.24f, 0.66f, 0.14f, 0.8f);
+                        return;
+                    }
                 case "font_color":
                     Letter("A", FontStyle.Bold, ink, 0.78f, -0.04f); return;
                 case "font_grow": Letter("A", FontStyle.Regular, ink, 0.74f, 0.04f); L(pen, 0.74f, 0.22f, 0.86f, 0.1f); L(pen, 0.86f, 0.1f, 0.98f, 0.22f); return;

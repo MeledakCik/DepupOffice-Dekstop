@@ -122,7 +122,10 @@ public sealed class SheetWorkbookTests : IDisposable
 
         Assert.Contains("grafik", book.Unsupported);
         Assert.Contains("format bersyarat", book.Unsupported);
-        Assert.Contains(book.Unsupported, u => u.StartsWith("format angka"));
+        // format tanggal bawaan Excel (id 14) kini dibawa editor, tidak lagi dilaporkan hilang
+        Assert.DoesNotContain(book.Unsupported, u => u.StartsWith("format angka"));
+        Assert.Equal("dd/mm/yyyy", data.Styles[(3, 3)].NumFmt);
+        Assert.Equal("45292", data.Rows[3][3]);
         Assert.Empty(book.Skipped);
 
         // pemakai lama (penampil, grafik): lembar pertama = tab paling kiri, bukan sheet1.xml

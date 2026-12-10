@@ -65,7 +65,7 @@ public sealed class OfficeRibbonTests
             form.Show();
             Application.DoEvents();
             var ribbon = UiRobot.All(form).OfType<OfficeRibbon>().Single();
-            Assert.Equal(new[] { "Beranda", "Sisipkan", "Tata Letak", "Tinjau", "Tampilan" }, ribbon.Tabs);
+            Assert.Equal(new[] { "Beranda", "Sisipkan", "Tata letak", "Tinjau", "Tampilan" }, ribbon.Tabs);
             AssertAllTabsBuild(form);
             var box = UiRobot.All(form).OfType<RichTextBox>().First();
             box.Focus();
@@ -92,7 +92,7 @@ public sealed class OfficeRibbonTests
             form.Show();
             Application.DoEvents();
             var ribbon = UiRobot.All(form).OfType<OfficeRibbon>().Single();
-            Assert.Equal(new[] { "Beranda", "Sisipkan", "Desain", "Peragaan Slide" }, ribbon.Tabs);
+            Assert.Equal(new[] { "Beranda", "Sisipkan", "Desain", "Peragaan slide" }, ribbon.Tabs);
             AssertAllTabsBuild(form);
             // tab Desain: tema aktif tertekan
             ribbon.SelectedIndex = 2;

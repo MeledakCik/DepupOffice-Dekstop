@@ -1,6 +1,9 @@
 namespace DepupOfficeDesktop.Core;
 
-/// <summary>One open PDF or presentation shared by the reader, slideshow, and print job.</summary>
+/// <summary>
+/// One open PDF or presentation shared by the reader, slideshow, and print job.
+/// <see cref="Sizes"/> are the real page sizes in DIPs (1/96 inch): zoom 100% in the reader is the true size, like the Word editor.
+/// </summary>
 internal sealed class PagedDocument(
     SizeF[] sizes, Func<int, int, Bitmap> render, IDisposable resource) : IDisposable
 {
@@ -17,7 +20,9 @@ internal sealed class PagedDocument(
         {
             var slides = new PptxRenderer(path);
             float aspect = float.IsFinite(slides.Aspect) && slides.Aspect > 0 ? slides.Aspect : 16f / 9f;
-            var sizes = Enumerable.Repeat(new SizeF(aspect, 1), slides.SlideCount).ToArray();
+            // sldSz in EMU (914400 per inch = 9525 per DIP); a missing size falls back to a 10-inch wide slide
+            float width = slides.Cx > 0 ? slides.Cx / 9525f : 960f;
+            var sizes = Enumerable.Repeat(new SizeF(width, width / aspect), slides.SlideCount).ToArray();
             return (PdfOpenStatus.Ok, new PagedDocument(sizes,
                 (index, dimension) => slides.RenderSlide(index, (int)(dimension * Math.Min(1, aspect))), slides));
         }

@@ -16,9 +16,13 @@ namespace DepupOfficeDesktop.Core
     /// </summary>
     public static class SheetLayout
     {
-        /// <summary><paramref name="Align"/>: 0 otomatis (angka kanan, teks kiri), 1 kiri, 2 tengah, 3 kanan (Android HAlign).</summary>
+        /// <summary>
+        /// <paramref name="Align"/>: 0 otomatis (angka kanan, teks kiri), 1 kiri, 2 tengah, 3 kanan (Android HAlign).
+        /// <paramref name="Border"/>: garis tepi sel (<see cref="SheetBorder"/>). <paramref name="Ink"/>: warna teks dari format
+        /// angka ([Red]); kosong = tinta biasa.
+        /// </summary>
         public sealed record Cell(string Text, bool Bold = false, bool Num = false, Color Fill = default, int Align = 0,
-            bool Italic = false, bool Underline = false, bool Strike = false)
+            bool Italic = false, bool Underline = false, bool Strike = false, int Border = 0, Color Ink = default)
         {
             public FontStyle Style => (Bold ? FontStyle.Bold : 0) | (Italic ? FontStyle.Italic : 0) | (Underline ? FontStyle.Underline : 0) | (Strike ? FontStyle.Strikeout : 0);
         }
@@ -378,6 +382,7 @@ namespace DepupOfficeDesktop.Core
                             int align = cell.Align is ALIGN_LEFT or ALIGN_CENTER or ALIGN_RIGHT ? cell.Align : cell.Num ? ALIGN_RIGHT : ALIGN_LEFT;
                             var st = g.Save();
                             g.IntersectClip(new RectangleF(x, ry, cw, chh));
+                            using var cellInk = cell.Ink.A > 0 ? new SolidBrush(cell.Ink) : null;
                             for (int li = 0; li < ls.Count; li++)
                             {
                                 float ty = top + li * LINE + (LINE - asc) / 2f;
@@ -388,7 +393,7 @@ namespace DepupOfficeDesktop.Core
                                     ALIGN_CENTER => x + (cw - tw) / 2f,
                                     _ => x + PAD_X
                                 };
-                                g.DrawString(ls[li], f, inkB, tx, ty, _fmt);
+                                g.DrawString(ls[li], f, cellInk ?? inkB, tx, ty, _fmt);
                             }
                             g.Restore(st);
                         }
@@ -396,7 +401,45 @@ namespace DepupOfficeDesktop.Core
                     // tanpa garis kisi: judul kolom tetap dipisah garis tipis
                     if (!gridlines && r == header) g.DrawLine(gridP, 0, ry + h, tableW, ry + h);
                 }
+                // garis tepi sel di atas isi & garis kisi; sisi di dalam sel gabungan tidak digambar
+                foreach (int r in pg.Rows)
+                    foreach (int col in pg.Cols)
+                    {
+                        var cell = col < grid.Rows[r].Count ? grid.Rows[r][col] : null;
+                        if (cell == null || cell.Border == 0) continue;
+                        var mg = grid.MergeAt(r, col);
+                        float x = colX[col], ry = rowY[r], w = colW[col], h = rowH[r];
+                        for (int side = 0; side < 4; side++)
+                        {
+                            int style = SheetBorder.Get(cell.Border, side);
+                            if (style == SheetBorder.NONE) continue;
+                            if (mg is { } m && (side == SheetBorder.LEFT && col > m.Left || side == SheetBorder.TOP && r > m.Top
+                                || side == SheetBorder.RIGHT && col < m.Right || side == SheetBorder.BOTTOM && r < m.Bottom)) continue;
+                            if (side == SheetBorder.LEFT) DrawEdge(g, style, x, ry, x, ry + h, true);
+                            else if (side == SheetBorder.TOP) DrawEdge(g, style, x, ry, x + w, ry, false);
+                            else if (side == SheetBorder.RIGHT) DrawEdge(g, style, x + w, ry, x + w, ry + h, true);
+                            else DrawEdge(g, style, x, ry + h, x + w, ry + h, false);
+                        }
+                    }
                 g.Restore(state);
+            }
+
+            /// <summary>Satu sisi garis tepi (pt): tipis 0,75 · sedang 1,5 · tebal 2,25 · ganda dua garis 0,5.</summary>
+            private static void DrawEdge(Graphics g, int style, float x1, float y1, float x2, float y2, bool vertical)
+            {
+                if (style == SheetBorder.DOUBLE)
+                {
+                    using var thin = new Pen(Ink, 0.5f);
+                    const float d = 0.9f;
+                    if (vertical) { g.DrawLine(thin, x1 - d, y1, x2 - d, y2); g.DrawLine(thin, x1 + d, y1, x2 + d, y2); }
+                    else { g.DrawLine(thin, x1, y1 - d, x2, y2 - d); g.DrawLine(thin, x1, y1 + d, x2, y2 + d); }
+                    return;
+                }
+                using var pen = new Pen(style == SheetBorder.HAIR ? MutedC : Ink,
+                    style switch { SheetBorder.MEDIUM => 1.5f, SheetBorder.THICK => 2.25f, SheetBorder.HAIR => 0.5f, _ => 0.75f });
+                if (style == SheetBorder.DOTTED) pen.DashStyle = DashStyle.Dot;
+                else if (style == SheetBorder.DASHED) pen.DashStyle = DashStyle.Dash;
+                g.DrawLine(pen, x1, y1, x2, y2);
             }
 
             /// <summary>Render halaman ke bitmap putih (pratinjau / cetak raster).</summary>

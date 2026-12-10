@@ -586,15 +586,7 @@ namespace DepupOfficeDesktop.Core.Office
             };
         }
 
-        private static string FmtCode(Ctx c, int id) => c.NumFmts.TryGetValue(id, out var v) ? v : BUILTIN.TryGetValue(id, out var b) ? b : "General";
-
-        private static readonly Dictionary<int, string> BUILTIN = new()
-        {
-            [0] = "General", [1] = "0", [2] = "0.00", [3] = "#,##0", [4] = "#,##0.00", [9] = "0%", [10] = "0.00%", [11] = "0.00E+00", [12] = "# ?/?", [13] = "# ??/??",
-            [14] = "dd/mm/yyyy", [15] = "d-mmm-yy", [16] = "d-mmm", [17] = "mmm-yy", [18] = "h:mm AM/PM", [19] = "h:mm:ss AM/PM", [20] = "h:mm", [21] = "h:mm:ss",
-            [22] = "dd/mm/yyyy h:mm", [37] = "#,##0 ;(#,##0)", [38] = "#,##0 ;[Red](#,##0)", [39] = "#,##0.00;(#,##0.00)", [40] = "#,##0.00;[Red](#,##0.00)",
-            [44] = "_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)", [45] = "mm:ss", [46] = "[h]:mm:ss", [47] = "mmss.0", [48] = "##0.0E+0", [49] = "@"
-        };
+        private static string FmtCode(Ctx c, int id) => c.NumFmts.TryGetValue(id, out var v) ? v : NumFmt.BuiltIn(id) ?? "General";
 
         private static readonly int[] DEFAULT_INDEXED =
         {
@@ -638,11 +630,70 @@ if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage('ready
 ";
     }
 
-    /// <summary>Format angka Excel (bawaan &amp; kustom), port NumFmt Android.</summary>
+    /// <summary>
+    /// Tampilan angka &amp; tanggal untuk <see cref="NumFmt"/>. <see cref="Invariant"/>: titik desimal, koma ribuan, nama
+    /// bulan/hari Inggris (Pembaca, sama dengan Android). <see cref="Indonesian"/>: koma desimal, titik ribuan, nama
+    /// Indonesia (editor Sheet, seperti Excel di Windows berbahasa Indonesia).
+    /// </summary>
+    public sealed class NumLocale
+    {
+        public char Decimal { get; }
+        public char Group { get; }
+        public string[] Months { get; }
+        public string[] MonthsShort { get; }
+        public string[] Days { get; }
+        public string[] DaysShort { get; }
+        /// <summary>Kode tanggal panjang sistem ([$-F800] di berkas Excel).</summary>
+        public string LongDate { get; }
+
+        private NumLocale(char dec, char group, string[] months, string[] monthsShort, string[] days, string[] daysShort, string longDate)
+        {
+            Decimal = dec; Group = group; Months = months; MonthsShort = monthsShort; Days = days; DaysShort = daysShort; LongDate = longDate;
+        }
+
+        private static readonly string[] EnMonths = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+        private static readonly string[] EnDays = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+
+        public static readonly NumLocale Invariant = new('.', ',', EnMonths, EnMonths.Select(m => m[..3]).ToArray(),
+            EnDays, EnDays.Select(d => d[..3]).ToArray(), "dddd, mmmm dd, yyyy");
+
+        public static readonly NumLocale Indonesian = new(',', '.',
+            new[] { "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember" },
+            new[] { "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des" },
+            new[] { "Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu" },
+            new[] { "Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab" },
+            "dddd, dd mmmm yyyy");
+
+        /// <summary>Angka bergaya invariant ("1,234.5") dengan pemisah lokal ini ("1.234,5").</summary>
+        public string Number(string invariant)
+        {
+            if (Decimal == '.') return invariant;
+            var a = invariant.ToCharArray();
+            for (int i = 0; i < a.Length; i++) a[i] = a[i] == '.' ? Decimal : a[i] == ',' ? Group : a[i];
+            return new string(a);
+        }
+    }
+
+    /// <summary>Format angka Excel (bawaan &amp; kustom), port NumFmt Android; lokal tampilan lewat <see cref="NumLocale"/>.</summary>
     public static class NumFmt
     {
-        private static readonly string[] MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
-        private static readonly string[] DAYS = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+        // kode bawaan Excel (numFmtId tanpa <numFmt> di styles.xml); 5–8 & 41–44 bergantung lokal, di sini bentuk Excel en-US
+        private static readonly Dictionary<int, string> BUILTIN = new()
+        {
+            [0] = "General", [1] = "0", [2] = "0.00", [3] = "#,##0", [4] = "#,##0.00",
+            [5] = "\"$\"#,##0_);\\(\"$\"#,##0\\)", [6] = "\"$\"#,##0_);[Red]\\(\"$\"#,##0\\)",
+            [7] = "\"$\"#,##0.00_);\\(\"$\"#,##0.00\\)", [8] = "\"$\"#,##0.00_);[Red]\\(\"$\"#,##0.00\\)",
+            [9] = "0%", [10] = "0.00%", [11] = "0.00E+00", [12] = "# ?/?", [13] = "# ??/??",
+            [14] = "dd/mm/yyyy", [15] = "d-mmm-yy", [16] = "d-mmm", [17] = "mmm-yy", [18] = "h:mm AM/PM", [19] = "h:mm:ss AM/PM", [20] = "h:mm", [21] = "h:mm:ss",
+            [22] = "dd/mm/yyyy h:mm", [37] = "#,##0 ;(#,##0)", [38] = "#,##0 ;[Red](#,##0)", [39] = "#,##0.00;(#,##0.00)", [40] = "#,##0.00;[Red](#,##0.00)",
+            [41] = "_(* #,##0_);_(* \\(#,##0\\);_(* \"-\"_);_(@_)", [42] = "_(\"$\"* #,##0_);_(\"$\"* \\(#,##0\\);_(\"$\"* \"-\"_);_(@_)",
+            [43] = "_(* #,##0.00_);_(* \\(#,##0.00\\);_(* \"-\"??_);_(@_)",
+            [44] = "_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)", [45] = "mm:ss", [46] = "[h]:mm:ss", [47] = "mmss.0", [48] = "##0.0E+0", [49] = "@"
+        };
+
+        /// <summary>Kode format bawaan Excel untuk numFmtId tanpa definisi di berkas; null = tidak dikenal (mis. bawaan Asia Timur).</summary>
+        public static string? BuiltIn(int id) => BUILTIN.TryGetValue(id, out var b) ? b : null;
+
         private static readonly Regex COLOR = new("\\[(Black|White|Red|Green|Blue|Yellow|Magenta|Cyan|Color\\s*\\d+)]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex CONDITION = new("\\[[<>=][^]]*]", RegexOptions.Compiled);
         private static readonly Regex CURRENCY = new("\\[\\$([^-\\]]*)(-[^]]*)?]", RegexOptions.Compiled);
@@ -651,7 +702,10 @@ if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage('ready
         private static readonly Regex FRACTION_SECONDS = new("s+\\.0", RegexOptions.Compiled);
         private static readonly Regex AM_PM = new("AM/PM|A/P", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        private sealed record Section(string Sec, int? Color, bool Date);
+        /// <param name="Names">Nama bulan/hari dari kode bahasa [$-421] / [$-409]; null = lokal tampilan.</param>
+        /// <param name="SysDate">[$-F800]: tanggal panjang sistem.</param>
+        private sealed record Section(string Sec, int? Color, bool Date, NumLocale? Names, bool SysDate);
+        private static readonly Regex LOCALE = new("\\[\\$[^-\\]]*-([^]]+)]", RegexOptions.Compiled);
         private static readonly ConcurrentDictionary<string, List<string>> Sections = new();
         private static readonly ConcurrentDictionary<string, Section> Prepared = new();
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -672,27 +726,85 @@ if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage('ready
                 color = m.Groups[1].Value.ToLowerInvariant() switch { "red" => 0xFF0000, "blue" => 0x0000FF, "green" => 0x00B050, "yellow" => 0xFFFF00, "magenta" => 0xFF00FF, "cyan" => 0x00FFFF, "white" => 0xFFFFFF, _ => 0 };
             var sec = COLOR.Replace(sec0, "");
             sec = CONDITION.Replace(sec, "");
+            // [$-421] / [$Rp-421]: nama bulan & hari mengikuti bahasa kodenya; [$-F800]: tanggal panjang sistem
+            NumLocale? names = null; bool sysDate = false;
+            var lm = LOCALE.Match(sec);
+            if (lm.Success)
+            {
+                string tag = lm.Groups[1].Value.Trim();
+                if (int.TryParse(tag, NumberStyles.HexNumber, Inv, out int lcid))
+                {
+                    if ((lcid & 0xFFFF) == 0xF800) sysDate = true;
+                    else if ((lcid & 0x3FF) == 0x21) names = NumLocale.Indonesian;
+                    else if ((lcid & 0x3FF) == 0x09) names = NumLocale.Invariant;
+                }
+                else if (tag.Equals("x-sysdate", StringComparison.OrdinalIgnoreCase)) sysDate = true;
+                else if (tag.StartsWith("id", StringComparison.OrdinalIgnoreCase)) names = NumLocale.Indonesian;
+                else if (tag.StartsWith("en", StringComparison.OrdinalIgnoreCase)) names = NumLocale.Invariant;
+            }
             sec = CURRENCY.Replace(sec, mm => mm.Groups[1].Value);
-            var p = new Section(sec, color, IsDate(sec));
+            var p = new Section(sec, color, IsDate(sec), names, sysDate);
             if (Prepared.Count > 512) Prepared.Clear();
             return Prepared[sec0] = p;
         }
 
-        public static (string Text, int? Color) Format(double v, string code0, bool date1904)
+        /// <param name="loc">Pemisah angka &amp; nama bulan/hari; null = <see cref="NumLocale.Invariant"/> (Pembaca, sama dengan Android).</param>
+        public static (string Text, int? Color) Format(double v, string code0, bool date1904, NumLocale? loc = null)
         {
+            loc ??= NumLocale.Invariant;
             var code = code0.Trim();
-            if (code.Length == 0 || code.Equals("General", StringComparison.OrdinalIgnoreCase) || code == "@") return (General(v), null);
+            if (code.Length == 0 || code.Equals("General", StringComparison.OrdinalIgnoreCase) || code == "@") return (loc.Number(General(v)), null);
             var sections = SectionsOf(code);
             string sec; double value = v;
             if (sections.Count >= 2 && v < 0) { sec = sections[1]; value = -v; }
             else if (sections.Count >= 3 && v == 0) sec = sections[2];
             else sec = sections[0];
             var p = Prepare(sec);
-            sec = p.Sec;
+            // tanggal panjang sistem: bentuk panjang lokal tampilan (Pembaca tetap memakai kodenya apa adanya)
+            sec = p.SysDate && loc != NumLocale.Invariant ? loc.LongDate : p.Sec;
             bool neg = v < 0 && sections.Count < 2;
-            if (p.Date) { try { return (FormatDate(v, sec, date1904), p.Color); } catch { return (General(v), p.Color); } }
-            var s = FormatNumber(neg ? -value : value, sec);
+            if (p.Date) { try { return (FormatDate(v, sec, date1904, p.Names ?? loc), p.Color); } catch { return (loc.Number(General(v)), p.Color); } }
+            // "General" di dalam kode ("Rp "General): angka bentuk Umum di tempatnya
+            int gen = sec.IndexOf("General", StringComparison.OrdinalIgnoreCase);
+            if (gen >= 0)
+            {
+                var literal = FormatNumber(0, sec.Remove(gen, 7).Insert(gen, "\u0001"), loc);
+                var withGeneral = literal.Replace("\u0001", loc.Number(General(neg ? -value : value)));
+                return (neg ? "-" + withGeneral : withGeneral, p.Color);
+            }
+            var s = FormatNumber(neg ? -value : value, sec, loc);
             return (neg ? "-" + s : s, p.Color);
+        }
+
+        /// <summary>Bagian pertama kode format berupa tanggal/jam.</summary>
+        public static bool IsDateCode(string code0)
+        {
+            var code = code0.Trim();
+            if (code.Length == 0 || code.Equals("General", StringComparison.OrdinalIgnoreCase) || code == "@") return false;
+            return Prepare(SectionsOf(code)[0]).Date;
+        }
+
+        /// <summary>
+        /// Teks sel lewat bagian teks kode format: bagian ke-4, atau kode satu bagian yang memuat "@" ("\"Nama: \"@");
+        /// selain itu teks apa adanya.
+        /// </summary>
+        public static string FormatText(string text, string code0)
+        {
+            var sections = SectionsOf(code0.Trim());
+            string? sec = sections.Count >= 4 ? sections[3] : sections.Count == 1 && sections[0].Contains('@') ? sections[0] : null;
+            if (sec == null || sec == "@") return text;
+            var sb = new StringBuilder();
+            for (int i = 0; i < sec.Length; i++)
+            {
+                char ch = sec[i];
+                if (ch == '"') { int e = sec.IndexOf('"', i + 1); if (e < 0) e = sec.Length; sb.Append(sec, i + 1, e - i - 1); i = e; continue; }
+                if (ch == '\\' && i + 1 < sec.Length) { sb.Append(sec[++i]); continue; }
+                if (ch == '_' && i + 1 < sec.Length) { sb.Append(' '); i++; continue; }
+                if (ch == '*' && i + 1 < sec.Length) { i++; continue; }
+                if (ch == '[') { int e = sec.IndexOf(']', i); if (e > i) { i = e; continue; } }
+                if (ch == '@') sb.Append(text); else sb.Append(ch);
+            }
+            return sb.ToString();
         }
 
         private static List<string> SplitSections(string code)
@@ -750,7 +862,7 @@ if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage('ready
             return s.Any(ch => ch is 'y' or 'd' or 'h' or 's') || (s.Contains('m') && !s.Contains('0') && !s.Contains('#'));
         }
 
-        private static string FormatNumber(double v, string sec)
+        private static string FormatNumber(double v, string sec, NumLocale loc)
         {
             var tokens = new List<(bool Pat, string Text)>();
             var pat = new StringBuilder(); bool inPat = false;
@@ -783,7 +895,7 @@ if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage('ready
             while (p.EndsWith(',')) { value /= 1000; p = p[..^1]; }
             var num = p.Contains("E+") || p.Contains("E-") ? Sci(value, p) : Plain(value, p);
             var sb = new StringBuilder();
-            for (int k = 0; k < tokens.Count; k++) sb.Append(k == pIdx ? num : tokens[k].Pat ? DIGIT_SLOTS.Replace(tokens[k].Text, "") : tokens[k].Text);
+            for (int k = 0; k < tokens.Count; k++) sb.Append(k == pIdx ? loc.Number(num) : tokens[k].Pat ? DIGIT_SLOTS.Replace(tokens[k].Text, "") : tokens[k].Text);
             if (pctCount > 0 && !sb.ToString().Contains('%')) sb.Append('%');
             return sb.ToString();
         }
@@ -823,10 +935,12 @@ if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage('ready
             int intDigits = Math.Max(1, (mant.Contains('.') ? mant[..mant.IndexOf('.')] : mant).Count(ch => ch is '0' or '#'));
             if (intDigits > 1) e = (int)Math.Floor((double)e / intDigits) * intDigits;
             double m = v / Math.Pow(10, e);
+            // pembulatan menggeser mantisa ke 10 (9,999 → "10.00"): pangkat dinaikkan seperti Excel ("1.00E+01")
+            if (Math.Abs(Math.Round(m, Math.Min(decs, 15), MidpointRounding.AwayFromZero)) >= Math.Pow(10, intDigits)) { e += intDigits; m = v / Math.Pow(10, e); }
             return m.ToString("F" + decs, Inv) + "E" + (e < 0 ? "-" : "+") + Math.Abs(e).ToString(Inv).PadLeft(Math.Max(1, expP.Length), '0');
         }
 
-        private static string FormatDate(double v, string s, bool date1904)
+        private static string FormatDate(double v, string s, bool date1904, NumLocale names)
         {
             long days = (long)Math.Floor(v);
             double frac = v - Math.Floor(v);
@@ -864,11 +978,11 @@ if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage('ready
                 {
                     case 'y': outB.Append(n <= 2 ? (date.Year % 100).ToString("00", Inv) : date.Year.ToString(Inv)); lastWasHour = false; break;
                     case 'd':
-                        outB.Append(n switch { 1 => date.Day.ToString(Inv), 2 => date.Day.ToString("00", Inv), 3 => DAYS[(int)date.DayOfWeek][..3], _ => DAYS[(int)date.DayOfWeek] });
+                        outB.Append(n switch { 1 => date.Day.ToString(Inv), 2 => date.Day.ToString("00", Inv), 3 => names.DaysShort[(int)date.DayOfWeek], _ => names.Days[(int)date.DayOfWeek] });
                         lastWasHour = false; break;
                     case 'm':
                         if (lastWasHour || PeekSec(i + n)) outB.Append(n >= 2 ? mi.ToString("00", Inv) : mi.ToString(Inv));
-                        else outB.Append(n switch { 1 => date.Month.ToString(Inv), 2 => date.Month.ToString("00", Inv), 3 => MONTHS[date.Month - 1][..3], 5 => MONTHS[date.Month - 1][..1], _ => MONTHS[date.Month - 1] });
+                        else outB.Append(n switch { 1 => date.Month.ToString(Inv), 2 => date.Month.ToString("00", Inv), 3 => names.MonthsShort[date.Month - 1], 5 => names.Months[date.Month - 1][..1], _ => names.Months[date.Month - 1] });
                         lastWasHour = false; break;
                     case 'h': { int h12 = ampm ? (hh + 11) % 12 + 1 : hh; outB.Append(n >= 2 ? h12.ToString("00", Inv) : h12.ToString(Inv)); lastWasHour = true; break; }
                     case 's': outB.Append(n >= 2 ? ss.ToString("00", Inv) : ss.ToString(Inv)); lastWasHour = false; break;

@@ -150,7 +150,7 @@ namespace DepupOfficeDesktop.Forms
             var rg = SelRange();
             float cur = ColDp(rg.Left) / SheetUnits.DP_PER_CHAR;
             string label = rg.Cols == 1 ? $"kolom {XlsxWriter.ColumnName(rg.Left)}" : $"kolom {XlsxWriter.ColumnName(rg.Left)}–{XlsxWriter.ColumnName(rg.Right)}";
-            var text = Ui.AskText(this, "Lebar Kolom", $"Lebar {label} dalam satuan Excel: jumlah karakter (bawaan 8,43).",
+            var text = Ui.AskText(this, "Lebar kolom", $"Lebar {label} dalam satuan Excel: jumlah karakter (bawaan 8,43).",
                 value: cur.ToString("0.##", _idCulture));
             if (text == null) return;
             if (!float.TryParse(text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out float chars) || chars < 0 || chars > 255)
@@ -221,7 +221,7 @@ namespace DepupOfficeDesktop.Forms
                 var hf = al == DataGridViewContentAlignment.MiddleRight ? TextFormatFlags.Right
                     : al == DataGridViewContentAlignment.MiddleCenter ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left;
                 TextRenderer.DrawText(g, text, Theme.FontBody(10f, anchor!.FontStyle),
-                    Rectangle.Inflate(area, -Theme.S(4), 0), Theme.PAPER_INK,
+                    Rectangle.Inflate(area, -Theme.S(4), 0), FormatInk(m.Top, m.Left) ?? Theme.PAPER_INK,
                     hf | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
             if (_currentGridlines)
@@ -230,6 +230,8 @@ namespace DepupOfficeDesktop.Forms
                     g.DrawLine(gp, area.Right - 1, area.Top, area.Right - 1, area.Bottom - 1);
                     g.DrawLine(gp, area.Left, area.Bottom - 1, area.Right - 1, area.Bottom - 1);
                 }
+            var edges = EdgesOf(r, c, m);
+            if (HasEdges(edges)) PaintEdges(g, e.CellBounds, edges);
             if (cur != null && m.Contains(cur.RowIndex, cur.ColumnIndex))
             {
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;

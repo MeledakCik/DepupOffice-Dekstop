@@ -1057,7 +1057,7 @@ namespace DepupOfficeDesktop.Forms
             btnMore.Click += (s, ev) =>
             {
                 var m = new ContextMenuStrip();
-                m.Items.Add("Buka di Reader", null, (_, _) => OpenDocument(e.FilePath));
+                m.Items.Add("Buka di Pembaca", null, (_, _) => OpenDocument(e.FilePath));
                 m.Items.Add("Edit dokumen", null, (_, _) => EditDocument(e.FilePath));
                 m.Items.Add(AppStorage.IsPinned(e.FilePath) ? "Lepas dari Beranda" : "Sematkan di Beranda", null, (_, _) => TogglePinFile(e.FilePath));
                 m.Items.Add("Salin untuk dibagikan", null, (_, _) => ShareFilePath(e.FilePath));
@@ -1454,7 +1454,7 @@ namespace DepupOfficeDesktop.Forms
                 tw => CreateFeatureTile(tw, "Pisah PDF", "Ambil halaman tertentu", "", Theme.RED, Theme.RED_BG, SplitPdfFlow),
                 tw => CreateFeatureTile(tw, "Susun halaman", "Urutkan, putar, atau hapus halaman", "", Theme.RED, Theme.RED_BG, OrganizePdfFlow),
                 tw => CreateFeatureTile(tw, "Hapus halaman kosong", "Periksa dan pilih halaman kosong sebelum menyimpan salinan", "", Theme.RED, Theme.RED_BG, RemoveBlankPagesFlow),
-                tw => CreateFeatureTile(tw, "Nomor halaman PDF", "Tambahkan Hal X dari Y & Header", "", Theme.RED, Theme.RED_BG, PageNumberFlow),
+                tw => CreateFeatureTile(tw, "Nomor halaman PDF", "Tambahkan Hal X dari Y & header", "", Theme.RED, Theme.RED_BG, PageNumberFlow),
                 SharedToolTile("Kompres PDF presisi"),
                 tw => CreateFeatureTile(tw, "Ambil gambar", "Simpan foto di dalam PDF", "", Theme.RED, Theme.RED_BG, ExtractPdfImagesFlow),
                 tw => CreateFeatureTile(tw, "Edit PDF", "Ubah teks, tambah gambar & tanda tangan", "Baru", Theme.RED, Theme.RED_BG, StartPdfEditorFlow),
@@ -1492,10 +1492,10 @@ namespace DepupOfficeDesktop.Forms
                 tw => CreateFeatureTile(tw, "Anti-kopi & anti-cetak", "Bisa dibuka, salin/cetak dibatasi", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, RestrictPdfFlow),
                 tw => CreateFeatureTile(tw, "Kunci berkas", "Enkripsi ke Brankas AES-256", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, () =>
                 {
-                    using var ofd = new OpenFileDialog { Title = "Pilih berkas untuk dienkripsi ke Brankas", Filter = "Semua Berkas (*.*)|*.*" };
+                    using var ofd = new OpenFileDialog { Title = "Pilih berkas untuk dienkripsi ke Brankas", Filter = "Semua berkas (*.*)|*.*" };
                     if (ofd.ShowDialog(this) == DialogResult.OK) LockFileIntoVaultFlow(ofd.FileName);
                 }),
-                tw => CreateFeatureTile(tw, "QR Code", "Pindai dari gambar atau buat QR", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, ShowQrManagerDialog)));
+                tw => CreateFeatureTile(tw, "Kode QR", "Pindai dari gambar atau buat QR", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, ShowQrManagerDialog)));
 
             p.Controls.Add(CreateSectionHeader("Baca & bagikan", "", w));
             p.Controls.Add(CreateGrid(w, 240,
@@ -1505,7 +1505,7 @@ namespace DepupOfficeDesktop.Forms
                 tw => CreateFeatureTile(tw, "Simpan salinan", "Salin berkas ke folder Salinan milik Depup Office", "", Theme.ACCENT_LIGHT, Theme.BLUE_BG, SaveDocumentCopyFlow),
                 tw => CreateFeatureTile(tw, "Salin untuk dibagikan", "Tempel ke WhatsApp Desktop, email, atau folder", "", Theme.SUCCESS, Theme.SUCCESS_BG, () =>
                 {
-                    using var ofd = new OpenFileDialog { Title = "Pilih berkas untuk dibagikan", Filter = "Semua Berkas (*.*)|*.*" };
+                    using var ofd = new OpenFileDialog { Title = "Pilih berkas untuk dibagikan", Filter = "Semua berkas (*.*)|*.*" };
                     if (ofd.ShowDialog(this) == DialogResult.OK) ShareFilePath(ofd.FileName);
                 })));
         }

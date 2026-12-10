@@ -155,6 +155,65 @@ public sealed class DocxEngineTests
     }
 
     [Fact]
+    public void BlankDocumentKeepsItsBaseFormatAfterSave()
+    {
+        // format dasar dokumen baru ada di styles.xml: editor, berkas tersimpan, dan Word menampilkan huruf & spasi yang sama
+        var blank = Path.Combine(Path.GetTempPath(), $"blank_{Guid.NewGuid():N}.docx"); var outp = blank + ".out.docx";
+        try
+        {
+            var d = DocxDocument.CreateBlank(blank, new DocxDocument.BlankFormat("Times New Roman", 12f, 276, 160))!;
+            AssertBase(d);
+            d.Body.Clear();
+            d.Body.Add(EPara.Blank(0, new ParaFmt(Style: d.StyleId(StdStyle.H1)), null, "Pendahuluan"));
+            d.Body.Add(EPara.Blank(0, new ParaFmt(), null, "Isi paragraf."));
+            d.Save(outp);
+
+            AssertAllXmlValid(outp);
+            Assert.Contains("w:styleId=\"Heading1\"", Part(outp, "word/styles.xml"));
+            Assert.Contains("w:val=\"id-ID\"", Part(outp, "word/styles.xml"));
+            Assert.Contains("w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"", Part(outp, "word/settings.xml"));
+            var r = DocxDocument.Open(outp)!;
+            AssertBase(r);
+            Assert.Equal(32, r.RunBase(r.Body.OfType<EPara>().First().Pf).Sz);   // Judul 1 tetap 16 pt
+
+            static void AssertBase(DocxDocument doc)
+            {
+                var rb = doc.RunBase(new ParaFmt());
+                Assert.Equal(24, rb.Sz);
+                Assert.Equal("Times New Roman", rb.Font);
+                var pf = doc.EffPara(new ParaFmt());
+                Assert.Equal(276, pf.Line);
+                Assert.Equal("auto", pf.LineRule);
+                Assert.Equal(160, pf.After);
+            }
+        }
+        finally { File.Delete(blank); File.Delete(outp); }
+    }
+
+    [Fact]
+    public void DocumentWithoutStylesKeepsEditorLookAfterSave()
+    {
+        // tanpa styles.xml editor memakai Calibri 10 pt tanpa jarak paragraf; gaya yang ditambahkan saat simpan tidak boleh mengubahnya
+        var src = Docx("<w:p><w:r><w:t>Isi lama</w:t></w:r></w:p>"); var outp = src + ".out.docx";
+        try
+        {
+            var d = DocxDocument.Open(src)!;
+            var run = d.RunBase(new ParaFmt()); var para = d.EffPara(new ParaFmt());
+            d.Body.Insert(0, EPara.Blank(0, new ParaFmt(Style: d.StyleId(StdStyle.H1)), null, "Judul"));
+            d.Save(outp);
+
+            AssertAllXmlValid(outp);
+            var r = DocxDocument.Open(outp)!;
+            var old = r.Body.OfType<EPara>().Single(p => p.Text == "Isi lama");
+            var run2 = r.RunBase(old.Pf); var para2 = r.EffPara(old.Pf);
+            Assert.Equal(run.Sz, run2.Sz);
+            Assert.Equal(run.Font ?? "Calibri", run2.Font ?? "Calibri");
+            Assert.Equal((para.Line, para.LineRule, para.Before, para.After), (para2.Line, para2.LineRule, para2.Before, para2.After));
+        }
+        finally { File.Delete(src); File.Delete(outp); }
+    }
+
+    [Fact]
     public void TextDiffMapsKeptCharacters()
     {
         var r = DocxEngineTestsAccess.Align("abcdef", "abXcdeYf");

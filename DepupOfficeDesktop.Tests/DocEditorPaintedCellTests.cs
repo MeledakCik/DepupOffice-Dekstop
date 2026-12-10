@@ -47,6 +47,9 @@ public sealed partial class DocEditorLongDocumentTests
             ("spasi paling sedikit", Rich(new ParaFmt(Line: 480, LineRule: "atLeast"), (Long, plain))),
             ("spasi tepat", Rich(new ParaFmt(Line: 420, LineRule: "exact"), (Long, plain))),
             ("spasi sebelum dan sesudah", Rich(new ParaFmt(Before: 120, After: 240), (Long, plain))),
+            // pindah baris di paragraf yang sama (w:br): spasi paragraf & indentasi baris pertama tidak berulang di tiap baris
+            ("ganti baris dengan spasi dan indentasi", Rich(new ParaFmt(Before: 120, After: 240, FirstLine: 360, Line: 276),
+                ("Kepada Yth.\nBapak/Ibu Pimpinan " + Long + "\n\n(Nama Lengkap)", plain))),
             ("huruf Latin-1", Rich(new ParaFmt(), ("Café naïve di São Paulo, Ñandú, Müller & Søn: hemat 50% ± 5°.", plain))),
         };
     }
@@ -92,6 +95,36 @@ public sealed partial class DocEditorLongDocumentTests
                     AssertSameLayout(name, p, lay, box);
                     Assert.True(height == cell.Height, $"{name}: tinggi sel {height} menjadi {cell.Height} setelah kotaknya dibuat");
                 }
+            Close(f);
+        });
+    }
+
+    [Fact]
+    public void LineBreakInsideParagraphGetsNoParagraphSpacing()
+    {
+        // pindah baris di paragraf yang sama (Shift+Enter, w:br) seperti Word: tanpa spasi sesudah/sebelum di antara barisnya,
+        // dan baris berikutnya tidak memakai indentasi baris pertama (dulu tiap baris menjadi paragraf RichEdit sendiri)
+        var para = Rich(new ParaFmt(Before: 240, After: 480, FirstLine: 720), ("Kepada Yth.\nBapak Ketua RT 05\ndi Tempat", CharFmt.EMPTY));
+        string path = BlockDocx("ganti-baris.docx", doc => doc.Body.Add(new ETable(-1,
+            new List<ERow> { new(-1, new List<ECell> { new(-1, new List<EPara> { para }) }) }, new List<int> { 6000 }, simple: true)));
+        Sta(() =>
+        {
+            var f = Open(path);
+            var table = f.Doc.Body.OfType<ETable>().Single();
+            var host = Assert.IsType<TableHost>(f.Viewport.Ensure(f.PartsOf(table).Single()));
+            var p = table.Rows[0].Cells[0].Paras[0];
+            var cell = host.HostOf(p)!;
+            var lay = (DocEditorForm.ParaLayout)typeof(ParaHost).GetField("_layout", Any)!.GetValue(cell)!;
+            Assert.Equal(3, lay.Lines.Count);
+            for (int k = 1; k < 3; k++)
+            {
+                Assert.Equal(lay.Lines[k - 1].Top + lay.Lines[k - 1].Height, lay.Lines[k].Top);
+                Assert.True(lay.Lines[k].X < lay.Lines[0].X, $"baris {k} memakai indentasi baris pertama");
+            }
+            var box = cell.Realize();
+            Pump(30);
+            AssertSameLayout("ganti baris", p, lay, box);
+            Assert.Equal(p.Text, box.Text);   // teks model tetap memakai \n
             Close(f);
         });
     }

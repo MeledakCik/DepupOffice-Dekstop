@@ -86,12 +86,20 @@ namespace DepupOfficeDesktop.Forms
         /// <summary>Teks yang dimuat begitu handle dibuat (RenderAll sebelum kotak terpasang).</summary>
         private string? _pendingText;
 
-        /// <summary>Sebelum ada handle, teks yang akan dimuat sudah terbaca (panjang teks untuk menaruh kursor, misalnya).</summary>
+        /// <summary>
+        /// Pindah baris di dalam paragraf (w:br, '\n' di model) dimuat ke RichEdit sebagai VT, pindah baris lunak RichEdit (Shift+Enter).
+        /// '\n' di RichEdit menjadi paragraf baru, sehingga spasi sebelum/sesudah paragraf dan indentasi baris pertama berulang di
+        /// tiap baris, padahal Word tidak begitu. Satu karakter diganti satu karakter: posisi teks model dan kotak tetap sama.
+        /// </summary>
+        internal static string ToBox(string model) => model.Replace('\n', '\v');
+        internal static string FromBox(string box) => box.Replace("\r", "").Replace('\v', '\n');
+
+        /// <summary>Teks model ('\n' = pindah baris). Sebelum ada handle, teks yang akan dimuat sudah terbaca (panjang teks untuk menaruh kursor, misalnya).</summary>
         [System.Diagnostics.CodeAnalysis.AllowNull]
         public override string Text
         {
-            get => !IsHandleCreated && _pendingText != null ? _pendingText : base.Text;
-            set { _pendingText = null; base.Text = value; }
+            get => !IsHandleCreated && _pendingText != null ? _pendingText : FromBox(base.Text);
+            set { _pendingText = null; base.Text = ToBox(value ?? ""); }
         }
 
         private void LoadPendingText()
@@ -111,9 +119,9 @@ namespace DepupOfficeDesktop.Forms
         private void LoadText(string text)
         {
             // teks yang diawali kode RTF akan dibaca sebagai RTF oleh EM_SETTEXTEX: muat sebagai teks biasa lewat aliran
-            if (text.StartsWith("{\\rtf", StringComparison.Ordinal) || text.StartsWith("{urtf", StringComparison.Ordinal) || text.IndexOf('\0') >= 0) { base.Text = text; return; }
+            if (text.StartsWith("{\\rtf", StringComparison.Ordinal) || text.StartsWith("{urtf", StringComparison.Ordinal) || text.IndexOf('\0') >= 0) { base.Text = ToBox(text); return; }
             var st = new SETTEXTEX { flags = 0, codepage = 1200 };   // ST_DEFAULT: ganti semua, kosongkan urungan bawaan
-            SendMessage(Handle, EM_SETTEXTEX, ref st, text);
+            SendMessage(Handle, EM_SETTEXTEX, ref st, ToBox(text));
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -476,7 +484,7 @@ namespace DepupOfficeDesktop.Forms
         {
             base.OnTextChanged(e);
             if (_suppress || _ed.LoadingUi) return;
-            var now = Text.Replace("\r", "");
+            var now = Text;
             var old = Para.Text;
             if (now == old) return;
             _ed.TypingSnapshot();
@@ -568,7 +576,7 @@ namespace DepupOfficeDesktop.Forms
                 _ed.SplitParagraph(this);
                 return;
             }
-            if (e.KeyCode == Keys.Enter && e.Shift) { e.SuppressKeyPress = true; SelectedText = "\n"; return; }
+            if (e.KeyCode == Keys.Enter && e.Shift) { e.SuppressKeyPress = true; SelectedText = "\v"; return; }   // pindah baris di paragraf yang sama
             if (e.KeyCode == Keys.Back && SelectionLength == 0 && SelectionStart == 0 && !(Cell?.Locked ?? false)) { e.SuppressKeyPress = true; _ed.MergeWithPrevious(this); return; }
             if (e.KeyCode == Keys.Delete && SelectionLength == 0 && SelectionStart == TextLength && !(Cell?.Locked ?? false)) { e.SuppressKeyPress = true; _ed.MergeNext(this); return; }
             if (e.KeyCode == Keys.Up && !e.Shift && GetLineFromCharIndex(SelectionStart) == 0) { e.Handled = true; _ed.MoveFocus(this, -1); return; }

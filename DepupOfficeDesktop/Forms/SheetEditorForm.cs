@@ -41,6 +41,10 @@ namespace DepupOfficeDesktop.Forms
         /// <summary><see cref="HAlign"/>: otomatis / kiri / tengah / kanan.</summary>
         public int Align { get; set; }
         public Color BgColor { get; set; } = Color.White;
+        /// <summary>Kode format angka Excel ("#,##0", "0%", "dd/mm/yyyy", "\"Rp\"#,##0", …); null = Umum.</summary>
+        public string? NumFmt { get; set; }
+        /// <summary>Garis tepi per sisi (<see cref="SheetBorder"/>); 0 = tanpa garis.</summary>
+        public int Border { get; set; }
 
         public SheetCell(string valStr = "", bool isBold = false, Color? bgColor = null)
         {
@@ -49,22 +53,23 @@ namespace DepupOfficeDesktop.Forms
             BgColor = bgColor ?? Color.White;
         }
 
-        public SheetCell Clone() => new(_val, IsBold, BgColor) { IsItalic = IsItalic, IsUnderline = IsUnderline, IsStrike = IsStrike, Align = Align, KeptFormula = KeptFormula };
+        public SheetCell Clone() => new(_val, IsBold, BgColor) { IsItalic = IsItalic, IsUnderline = IsUnderline, IsStrike = IsStrike, Align = Align, KeptFormula = KeptFormula, NumFmt = NumFmt, Border = Border };
 
         public FontStyle FontStyle =>
             (IsBold ? FontStyle.Bold : 0) | (IsItalic ? FontStyle.Italic : 0) | (IsUnderline ? FontStyle.Underline : 0) | (IsStrike ? FontStyle.Strikeout : 0);
 
         /// <summary>Gaya untuk .xlsx; latar putih = tanpa isi.</summary>
         public SheetStyle Style => new(IsBold, IsItalic, IsUnderline, IsStrike, Align,
-            BgColor.A == 0 || BgColor.ToArgb() == Color.White.ToArgb() ? 0 : BgColor.ToArgb());
+            BgColor.A == 0 || BgColor.ToArgb() == Color.White.ToArgb() ? 0 : BgColor.ToArgb(), NumFmt, Border);
 
         public void ApplyStyle(SheetStyle st)
         {
             IsBold = st.Bold; IsItalic = st.Italic; IsUnderline = st.Underline; IsStrike = st.Strike; Align = st.Align;
             BgColor = st.Fill == 0 ? Color.White : Color.FromArgb(st.Fill);
+            NumFmt = st.NumFmt; Border = st.Border;
         }
 
-        /// <summary>Hapus format: semua gaya kembali bawaan, isi tetap.</summary>
+        /// <summary>Hapus format: semua gaya (juga format angka &amp; garis tepi) kembali bawaan, isi tetap.</summary>
         public void ClearStyle() => ApplyStyle(SheetStyle.Default);
     }
 
@@ -196,6 +201,12 @@ namespace DepupOfficeDesktop.Forms
             if (!_docMode && !inText && keyData == (Keys.Control | Keys.L)) { SetAlignSelection(HAlign.LEFT); return true; }
             if (!_docMode && !inText && keyData == (Keys.Control | Keys.E)) { SetAlignSelection(HAlign.CENTER); return true; }
             if (!_docMode && !inText && keyData == (Keys.Control | Keys.R)) { SetAlignSelection(HAlign.RIGHT); return true; }
+            // format angka seperti Excel: Ctrl+Shift+$ mata uang, % persen, # tanggal, ! angka, ~ umum
+            if (!_docMode && !inText && keyData == (Keys.Control | Keys.Shift | Keys.D4)) { SetNumFmtSelection(SheetFormat.Currency(_currentCurrency)); return true; }
+            if (!_docMode && !inText && keyData == (Keys.Control | Keys.Shift | Keys.D5)) { SetNumFmtSelection(SheetFormat.Percent); return true; }
+            if (!_docMode && !inText && keyData == (Keys.Control | Keys.Shift | Keys.D3)) { SetNumFmtSelection(SheetFormat.ShortDate); return true; }
+            if (!_docMode && !inText && keyData == (Keys.Control | Keys.Shift | Keys.D1)) { SetNumFmtSelection(SheetFormat.Number); return true; }
+            if (!_docMode && !inText && keyData == (Keys.Control | Keys.Shift | Keys.Oemtilde)) { SetNumFmtSelection(null); return true; }
             if (!_docMode && !inText && keyData == Keys.Delete && ActiveControl == _grid) { ClearContentsSelection(); return true; }
             if (!_docMode && !inText && ActiveControl == _grid)
             {
@@ -380,7 +391,7 @@ namespace DepupOfficeDesktop.Forms
             _numCols = 4;
             string[][] defaultRows =
             {
-                new[] { "Produk/Item", "Qty", "Harga Satuan", "Total (Rp)" },
+                new[] { "Produk/Item", "Qty", "Harga Satuan", "Total" },
                 new[] { "Depup Cloud Pro", "12", "120000", "=B2*C2" },
                 new[] { "Lisensi PDF OCR", "8", "250000", "=B3*C3" },
                 new[] { "Add-on e-Meterai", "15", "12500", "=B4*C4" },
@@ -397,31 +408,43 @@ namespace DepupOfficeDesktop.Forms
                     rList.Add(new SheetCell(v, bold, bg));
                 _matrix.Add(rList);
             }
+            // harga & total dalam mata uang pilihan, tabel bergaris seperti laporan Excel
+            string money = SheetFormat.Currency(_currentCurrency);
+            for (int r = 1; r < _matrix.Count; r++) { _matrix[r][2].NumFmt = money; _matrix[r][3].NumFmt = money; }
+            BorderAll(0, 0, _matrix.Count - 1, _numCols - 1);
         }
 
         private void LoadInvoiceTemplate()
         {
             ResetLayout();
-            _colW[1] = 140f; _colW[3] = 130f;
+            _colW[1] = 140f; _colW[2] = 100f; _colW[3] = 130f;
             _matrix.Clear();
             _numCols = 4;
             _matrix.Add(new List<SheetCell> { new("No Invoice", true, Theme.SHEET_HEAD), new("Klien", true, Theme.SHEET_HEAD), new("Jatuh Tempo", true, Theme.SHEET_HEAD), new("Total Tagihan", true, Theme.SHEET_HEAD) });
-            // angka ditulis dengan pemisah ribuan seperti hasil rumus (23.500.000), jadi satu kolom tampil seragam
-            _matrix.Add(new List<SheetCell> { new("INV-001"), new("PT Depup Tech"), new("28 Okt 2026"), new("15.000.000") });
-            _matrix.Add(new List<SheetCell> { new("INV-002"), new("CV Jaya Abadi"), new("30 Okt 2026"), new("8.500.000") });
+            // jatuh tempo = tanggal sungguhan (bisa dihitung & diurutkan), tagihan dalam mata uang pilihan
+            var today = DateTime.Today;
+            SheetCell Due(int days) => new(SheetFormat.ValueText(FormulaEngine.Serial(today.Year, today.Month, today.Day) + days)) { NumFmt = "d mmm yyyy" };
+            _matrix.Add(new List<SheetCell> { new("INV-001"), new("PT Depup Tech"), Due(14), new("15000000") });
+            _matrix.Add(new List<SheetCell> { new("INV-002"), new("CV Jaya Abadi"), Due(30), new("8500000") });
             _matrix.Add(new List<SheetCell> { new("TOTAL", true, Theme.SHEET_TOTAL), new("", false, Theme.SHEET_TOTAL), new("", false, Theme.SHEET_TOTAL), new("=SUM(D2:D3)", true, Theme.SHEET_TOTAL) });
+            string money = SheetFormat.Currency(_currentCurrency);
+            for (int r = 1; r < _matrix.Count; r++) _matrix[r][3].NumFmt = money;
+            BorderAll(0, 0, _matrix.Count - 1, _numCols - 1);
         }
 
         private void LoadPresensiTemplate()
         {
             ResetLayout();
-            _colW[0] = 140f;
+            _colW[0] = 140f; _colW[4] = 90f;
             _matrix.Clear();
-            _numCols = 4;
-            _matrix.Add(new List<SheetCell> { new("Nama Karyawan", true, Theme.SHEET_HEAD), new("Hadir", true, Theme.SHEET_HEAD), new("Izin", true, Theme.SHEET_HEAD), new("Status", true, Theme.SHEET_HEAD) });
-            _matrix.Add(new List<SheetCell> { new("Budi Pratama"), new("22"), new("0"), new("Lengkap") });
-            _matrix.Add(new List<SheetCell> { new("Siti Aminah"), new("21"), new("1"), new("Izin Sakit") });
-            _matrix.Add(new List<SheetCell> { new("Andi Wijaya"), new("22"), new("0"), new("Lengkap") });
+            _numCols = 5;
+            _matrix.Add(new List<SheetCell> { new("Nama Karyawan", true, Theme.SHEET_HEAD), new("Hadir", true, Theme.SHEET_HEAD), new("Izin", true, Theme.SHEET_HEAD), new("Status", true, Theme.SHEET_HEAD), new("Kehadiran", true, Theme.SHEET_HEAD) });
+            // kehadiran = hadir ÷ (hadir + izin), tampil sebagai persen
+            static SheetCell Rate(int row) => new($"=B{row}/(B{row}+C{row})") { NumFmt = SheetFormat.Percent };
+            _matrix.Add(new List<SheetCell> { new("Budi Pratama"), new("22"), new("0"), new("Lengkap"), Rate(2) });
+            _matrix.Add(new List<SheetCell> { new("Siti Aminah"), new("21"), new("1"), new("Izin Sakit"), Rate(3) });
+            _matrix.Add(new List<SheetCell> { new("Andi Wijaya"), new("22"), new("0"), new("Lengkap"), Rate(4) });
+            BorderAll(0, 0, _matrix.Count - 1, _numCols - 1);
         }
 
         private void BuildUi()
@@ -496,7 +519,7 @@ namespace DepupOfficeDesktop.Forms
                 // satu langkah urungkan per sel yang diketik di bilah rumus
                 if (_typingCell != (_activeRow, _activeCol)) { PushUndo(); _typingCell = (_activeRow, _activeCol); }
                 EnsureCell(_activeRow, _activeCol);
-                _matrix[_activeRow][_activeCol].ValStr = _formulaEt.Text;
+                _matrix[_activeRow][_activeCol].ValStr = CellInput(_matrix[_activeRow][_activeCol], _formulaEt.Text);
                 MarkDirty();
                 _grid.Invalidate();
             };
@@ -564,8 +587,9 @@ namespace DepupOfficeDesktop.Forms
                 e.CellStyle!.BackColor = cell.BgColor;
                 // satu sel: seleksi = bingkai hijau saja (Android); rentang: rona hijau tipis di atas latar sel, isi tetap terbaca
                 e.CellStyle.SelectionBackColor = _multiSel ? TintTeal(cell.BgColor) : cell.BgColor;
-                e.CellStyle.SelectionForeColor = Theme.PAPER_INK;
-                e.CellStyle.ForeColor = Theme.PAPER_INK;
+                var ink = FormatInk(e.RowIndex, e.ColumnIndex) ?? Theme.PAPER_INK;   // [Red] dsb. dari format angka
+                e.CellStyle.SelectionForeColor = ink;
+                e.CellStyle.ForeColor = ink;
                 e.CellStyle.Font = Theme.FontBody(10f, cell.FontStyle);
                 e.CellStyle.Alignment = AlignOf(cell, e.RowIndex, e.ColumnIndex);
             };
@@ -624,7 +648,7 @@ namespace DepupOfficeDesktop.Forms
                 if ((exists ? EditText(_matrix[e.RowIndex][e.ColumnIndex]) : "") == pushed) return;   // tidak berubah: lembar tidak diperluas, rumus asal tetap
                 PushUndo(); _typingCell = null;
                 EnsureCell(e.RowIndex, e.ColumnIndex);
-                _matrix[e.RowIndex][e.ColumnIndex].ValStr = pushed;
+                _matrix[e.RowIndex][e.ColumnIndex].ValStr = CellInput(_matrix[e.RowIndex][e.ColumnIndex], pushed);
                 MarkDirty();
             };
             _grid.CellEndEdit += (s, e) => { SyncFormulaBar(); _grid.Invalidate(); };

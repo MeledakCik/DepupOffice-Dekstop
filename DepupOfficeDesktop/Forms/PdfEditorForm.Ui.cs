@@ -63,10 +63,10 @@ namespace DepupOfficeDesktop.Forms
                 AutoSize = false, Size = new Size(S(54), S(32)), TextAlign = ContentAlignment.MiddleCenter, Font = Theme.FontLabel(10f),
                 ForeColor = Theme.TEXT, UseMnemonic = false, Cursor = Cursors.Hand, Text = "100%"
             };
-            _zoomLabel.Click += (s, e) => { _canvas.Zoom = 1f; ApplyZoom(); };
+            _zoomLabel.Click += (s, e) => ZoomTrueSize();
             _tips.SetToolTip(_zoomLabel, "Klik untuk ukuran asli (100%)");
             _bar.Add(ToolbarStrip.Group(zoomOut, _zoomLabel, zoomIn), 60, separatorBefore: true);
-            _bar.Add(Tool("fit_width", "Pas lebar", FitWidth), 40, menuText: "Pas lebar", menuIcon: "fit_width", menuAction: FitWidth);
+            _bar.Add(Tool("fit_width", "Pas lebar", () => FitWidth(atMostTrueSize: false)), 40, menuText: "Pas lebar", menuIcon: "fit_width", menuAction: () => FitWidth(atMostTrueSize: false));
 
             _pagePrev = Tool("up", "Halaman sebelumnya (Page Up)", () => { if (_cur > 0) GoTo(_cur - 1); });
             _pageNext = Tool("down", "Halaman berikutnya (Page Down)", () => { if (_cur < _pages.Count - 1) GoTo(_cur + 1); });
@@ -111,7 +111,7 @@ namespace DepupOfficeDesktop.Forms
             _toolFlow.Controls.Add(Sep());
             AddTool(EditTool.Highlight, "highlight", "Sorot", "Seret di atas teks untuk menandai dengan stabilo");
             AddTool(EditTool.Pen, "edit", "Pena", "Coretan tangan bebas");
-            AddTool(EditTool.Whiteout, "redact", "Tutup", "Tutup bagian rahasia; isi di bawahnya benar-benar dihapus saat disimpan");
+            AddTool(EditTool.Whiteout, "redact", "Sensor", "Sensor bagian rahasia; isi di bawahnya benar-benar dihapus saat disimpan");
             AddTool(EditTool.Box, "rect", "Kotak", "Gambar bingkai kotak");
             _toolFlow.Controls.Add(Sep());
             _btnDelete = ToolBtn("trash", "Hapus", "Hapus objek terpilih (Delete)", () => _canvas.DeleteSelected());

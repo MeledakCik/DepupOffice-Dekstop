@@ -62,18 +62,31 @@ namespace DepupOfficeDesktop.Forms
 
         private string DisplayValue(int r, int c) => DisplayOf(_matrix, Engine, r, c);
 
-        /// <summary>Teks tampilan sel: isi apa adanya, atau hasil rumus berformat id-ID (seperti Android).</summary>
-        private string DisplayOf(List<List<SheetCell>> m, FormulaEngine engine, int r, int c)
+        /// <summary>
+        /// Teks tampilan sel: isi apa adanya, atau hasil rumus berformat id-ID (seperti Android); sel berformat angka
+        /// (mata uang, persen, tanggal, …) menurut kodenya. <paramref name="formatted"/> false: tanpa format angka, untuk
+        /// .xlsx yang menyimpan nilai dan kode formatnya terpisah.
+        /// </summary>
+        private string DisplayOf(List<List<SheetCell>> m, FormulaEngine engine, int r, int c, bool formatted = true)
         {
             if (r < 0 || r >= m.Count || c < 0 || c >= m[r].Count) return "";
-            string raw = m[r][c].ValStr;
-            if (!raw.TrimStart().StartsWith("=")) return raw;
+            var cell = m[r][c];
+            string raw = cell.ValStr;
+            // sel Teks (@) tampil persis seperti diketik
+            string? code = formatted && cell.NumFmt != SheetFormat.Text ? cell.NumFmt : null;
+            if (!raw.TrimStart().StartsWith("="))
+            {
+                if (code == null || raw.Length == 0) return raw;
+                return ParseNumber(raw) is double n ? SheetFormat.Display(n, code) : SheetFormat.DisplayText(raw, code);
+            }
             return engine.Value(r, c) switch
             {
                 null => "",
                 double d when double.IsNaN(d) || double.IsInfinity(d) => "#NUM!",
+                double d when code != null => SheetFormat.Display(d, code),
                 double d => d.ToString("#,0.######", _idCulture),   // Android: NumberFormat id-ID, maks. 6 desimal
                 bool b => b ? "TRUE" : "FALSE",
+                string s when code != null => SheetFormat.DisplayText(s, code),
                 var v => v.ToString() ?? ""
             };
         }
@@ -111,10 +124,10 @@ namespace DepupOfficeDesktop.Forms
                 MarkDirty();
                 RenderGrid();
             }
-            items.Add("Laporan Keuangan & Sales", null, (s, e) => ReplaceTemplate(SeedDefaultMatrix));
-            items.Add("Invoice / Tagihan", null, (s, e) => ReplaceTemplate(LoadInvoiceTemplate));
-            items.Add("Presensi & Daftar Hadir", null, (s, e) => ReplaceTemplate(LoadPresensiTemplate));
-            items.Add("Kosongkan Tabel", null, (s, e) => ReplaceTemplate(() =>
+            items.Add("Laporan keuangan & penjualan", null, (s, e) => ReplaceTemplate(SeedDefaultMatrix));
+            items.Add("Invoice / tagihan", null, (s, e) => ReplaceTemplate(LoadInvoiceTemplate));
+            items.Add("Presensi & daftar hadir", null, (s, e) => ReplaceTemplate(LoadPresensiTemplate));
+            items.Add("Kosongkan tabel", null, (s, e) => ReplaceTemplate(() =>
             {
                 ResetLayout();
                 _matrix.Clear();
@@ -169,16 +182,17 @@ namespace DepupOfficeDesktop.Forms
             dlg.ShowDialog(this);
         }
 
-        private List<List<string>> GetExportRows() => ExportRows(_matrix, _numCols, Engine);
+        /// <summary>Baris CSV: nilai seperti yang tampak, format angka ikut (seperti CSV dari Excel).</summary>
+        private List<List<string>> GetExportRows() => ExportRows(_matrix, _numCols, Engine, formatted: true);
 
-        private List<List<string>> ExportRows(List<List<SheetCell>> m, int cols, FormulaEngine engine)
+        private List<List<string>> ExportRows(List<List<SheetCell>> m, int cols, FormulaEngine engine, bool formatted)
         {
             var rows = new List<List<string>>(m.Count);
             for (int r = 0; r < m.Count; r++)
             {
                 var row = new List<string>(cols);
                 for (int c = 0; c < cols; c++)
-                    row.Add(DisplayOf(m, engine, r, c));
+                    row.Add(DisplayOf(m, engine, r, c, formatted));
                 rows.Add(row);
             }
             return rows;
@@ -239,14 +253,15 @@ namespace DepupOfficeDesktop.Forms
         {
             var (m, cols, merges, colW) = PageView(i);
             var engine = i == _activePage ? Engine : new FormulaEngine(new MatrixSource(m, () => cols, ParseNumber));
-            var styleSnap = m.Select(row => row.Select(c => c.Style).ToArray()).ToArray();
+            var styleSnap = m.Select(row => row.Select(ExportStyle).ToArray()).ToArray();
             // lebar kolom (karakter Excel; 0 = disembunyikan) + sel gabungan, dibaca Android XlsxBookReader apa adanya
             var widths = Enumerable.Range(0, cols).ToDictionary(c => c, c =>
             {
                 float dp = colW.TryGetValue(c, out float w) ? w : SheetUnits.DEFAULT_COL_W;
                 return dp <= 0f ? 0f : dp / SheetUnits.DP_PER_CHAR;
             });
-            return new XlsxWriter.SheetOut(_pages[i].Name, ExportRows(m, cols, engine))
+            // nilai tanpa format angka: kodenya ikut lewat gaya sel, Excel yang menampilkannya
+            return new XlsxWriter.SheetOut(_pages[i].Name, ExportRows(m, cols, engine, formatted: false))
             {
                 ColumnCount = cols,
                 Formulas = ExportFormulas(m, cols, engine),

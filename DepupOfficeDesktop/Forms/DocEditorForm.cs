@@ -28,12 +28,12 @@ namespace DepupOfficeDesktop.Forms
         /// <summary>(kunci, judul, keterangan) template organisasi untuk galeri di tab Buat.</summary>
         public static readonly (string Key, string Title, string Sub)[] OrgTemplates =
         {
-            (TEMPLATE_IZIN, "Surat Izin", "Tidak masuk sekolah / kerja"),
-            (TEMPLATE_KET_RTRW, "Surat Keterangan RT/RW", "Domisili / pengantar"),
-            (TEMPLATE_UNDANGAN, "Undangan Rapat", "Rapat pengurus / warga"),
-            (TEMPLATE_NOTULEN, "Notulen Rapat", "Catatan hasil rapat"),
-            (TEMPLATE_HADIR, "Daftar Hadir", "Tabel nama & tanda tangan"),
-            (TEMPLATE_PROPOSAL, "Proposal Kegiatan", "Latar belakang s.d. anggaran"),
+            (TEMPLATE_IZIN, "Surat izin", "Tidak masuk sekolah / kerja"),
+            (TEMPLATE_KET_RTRW, "Surat keterangan RT/RW", "Domisili / pengantar"),
+            (TEMPLATE_UNDANGAN, "Undangan rapat", "Rapat pengurus / warga"),
+            (TEMPLATE_NOTULEN, "Notulen rapat", "Catatan hasil rapat"),
+            (TEMPLATE_HADIR, "Daftar hadir", "Tabel nama & tanda tangan"),
+            (TEMPLATE_PROPOSAL, "Proposal kegiatan", "Latar belakang s.d. anggaran"),
         };
 
         /// <summary>Password "Batasi Pengeditan" yang akan dipasang saat simpan (null = tidak diubah).</summary>
@@ -69,9 +69,10 @@ namespace DepupOfficeDesktop.Forms
 
         private DocViewport _vp = null!;
         private Label _titleLbl = null!, _statusLbl = null!;
-        private ComboBox _cmbStyle = null!, _cmbFont = null!, _cmbSize = null!;
+        private ComboBox _cmbFont = null!, _cmbSize = null!;
         private ParaBox? _current;
         private readonly List<List<EBlock>> _undo = new(), _redo = new();
+        private OfficeButton? _undoBtn, _redoBtn;
         private readonly System.Windows.Forms.Timer _snapTimer = new() { Interval = 900 };
         /// <summary>Jumlah kata di bilah status diperbarui setelah jeda mengetik (menghitung seluruh dokumen).</summary>
         private readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 700 };
@@ -91,7 +92,7 @@ namespace DepupOfficeDesktop.Forms
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Theme.BG;
             KeyPreview = true;
-            _displayName = "Dokumen Baru";
+            _displayName = "Dokumen baru";
 
             if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
             {
@@ -112,7 +113,7 @@ namespace DepupOfficeDesktop.Forms
                         var pw = PdfPasswordDialog.Ask(null, _displayName + " (dikunci hanya-baca)", msg);
                         if (pw == null) { _readOnlyRejected = true; break; }
                         if (prot.Check(pw)) break;
-                        msg = "Password salah. Coba lagi, atau Batal untuk membuka di Reader (hanya-baca).";
+                        msg = "Password salah. Coba lagi, atau Batal untuk membuka di Pembaca (hanya-baca).";
                     }
                 }
             }
@@ -155,6 +156,7 @@ namespace DepupOfficeDesktop.Forms
             if (!_dirty) { _dirty = true; UpdateTitle(); }
             _recover?.Changed();
             _redo.Clear();
+            PaintUndo();
             _statusTimer.Stop(); _statusTimer.Start();
         }
 
@@ -212,6 +214,7 @@ namespace DepupOfficeDesktop.Forms
         {
             _undo.Add(CloneBody());
             if (_undo.Count > 60) _undo.RemoveAt(0);
+            PaintUndo();
         }
 
         /// <summary>Titik urungkan untuk mengetik: satu per jeda mengetik, bukan per huruf.</summary>
@@ -226,6 +229,7 @@ namespace DepupOfficeDesktop.Forms
             if (_undo.Count == 0) { Theme.Toast(this, "Tidak ada yang bisa diurungkan"); return; }
             _redo.Add(CloneBody());
             Restore(_undo[^1]); _undo.RemoveAt(_undo.Count - 1);
+            PaintUndo();
         }
 
         private void Redo()
@@ -233,6 +237,14 @@ namespace DepupOfficeDesktop.Forms
             if (_redo.Count == 0) return;
             _undo.Add(CloneBody());
             Restore(_redo[^1]); _redo.RemoveAt(_redo.Count - 1);
+            PaintUndo();
+        }
+
+        /// <summary>Urungkan/Ulangi redup bila riwayatnya kosong (sama dengan editor Spreadsheet).</summary>
+        internal void PaintUndo()
+        {
+            if (_undoBtn != null) _undoBtn.Enabled = _undo.Count > 0;
+            if (_redoBtn != null) _redoBtn.Enabled = _redo.Count > 0;
         }
 
         private void Restore(List<EBlock> body)
@@ -263,7 +275,7 @@ namespace DepupOfficeDesktop.Forms
             var lvl = _doc.Styles.HeadingLevel(p.Pf.Style);
             var name = _doc.Styles.Name(p.Pf.Style).ToLowerInvariant();
             int idx = name switch { "title" => 1, "subtitle" => 2, "quote" => 6, _ => lvl switch { 1 => 3, 2 => 4, 3 => 5, _ => 0 } };
-            if (_cmbStyle.SelectedIndex != idx) _cmbStyle.SelectedIndex = idx;
+            MarkStyle((StdStyle)idx);
             var f = b.FormatAtCaret();
             if (!_cmbFont.Focused) _cmbFont.Text = f.Font ?? "Calibri";
             if (!_cmbSize.Focused) _cmbSize.Text = ((f.Sz ?? 22) / 2.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);

@@ -163,7 +163,7 @@ namespace DepupOfficeDesktop.Forms
             text = text.Replace("\r\n", "\n").Replace('\r', '\n');
             Snapshot();
             // sel berisi tabel bersarang: jumlah paragrafnya tetap, baris baru menjadi pindah baris biasa
-            if (!text.Contains('\n') || box.Cell?.Locked == true) { box.SelectedText = text; return; }
+            if (!text.Contains('\n') || box.Cell?.Locked == true) { box.SelectedText = ParaBox.ToBox(text); return; }
             var lines = text.Split('\n');
             box.SelectedText = lines[0];
             var p = box.Para;

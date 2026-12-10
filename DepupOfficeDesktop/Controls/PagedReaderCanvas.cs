@@ -61,6 +61,12 @@ internal sealed class PagedReaderCanvas : ScrollableControl
     /// <summary>Zoom agar satu halaman utuh terlihat (lebar dan tinggi).</summary>
     public float FitPageZoom() => FitZoom(page: true);
 
+    /// <summary>
+    /// Lebar halaman pada zoom 100%: ukuran aslinya di layar ini (ukuran halaman dalam DIP, 1/96 inci), sama dengan 100%
+    /// di editor Word dan editor PDF.
+    /// </summary>
+    private float TrueWidth(int i) => Math.Max(1f, _document.Sizes[i].Width * DeviceDpi / 96f);
+
     private float FitZoom(bool page)
     {
         if (_sizes.Length == 0 || ClientSize.Width <= 0) return _zoom;
@@ -68,13 +74,11 @@ internal sealed class PagedReaderCanvas : ScrollableControl
         int gap = Theme.S(20), inset = Theme.S(24);
         int viewport = ClientSize.Width + (VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 0);
         int fit = Math.Max(1, viewport - inset * 2 - SystemInformation.VerticalScrollBarWidth);
-        int nominal = Math.Min(Theme.S(820), fit);
         var source = _document.Sizes[_current];
         float aspect = Math.Clamp(source.Width / Math.Max(0.01f, source.Height), 0.05f, 20f);
-        float unit = nominal * Math.Min(1, aspect * 1.42f);
         float width = fit;
         if (page) width = Math.Min(width, Math.Max(1, ClientSize.Height - gap * 2) * aspect);
-        return width / Math.Max(1f, unit);
+        return width / TrueWidth(_current);
     }
 
     public void GoToPage(int index)
@@ -138,16 +142,13 @@ internal sealed class PagedReaderCanvas : ScrollableControl
             var scroll = AutoScrollPosition;
             int oldHeight = _sizes[current].Height;
             float anchor = oldHeight > 0 ? (-scroll.Y - _offsets[current]) / (float)oldHeight : 0;
-            int viewport = ClientSize.Width + (VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 0);
-            int fit = Math.Max(1, viewport - inset * 2 - SystemInformation.VerticalScrollBarWidth);
-            int nominalWidth = Math.Min(Theme.S(820), fit);
             int offset = gap;
             int pageAreaWidth = 0;
             for (int i = 0; i < _sizes.Length; i++)
             {
                 var source = _document.Sizes[i];
                 float aspect = Math.Clamp(source.Width / Math.Max(0.01f, source.Height), 0.05f, 20f);
-                int width = Math.Max(1, (int)(nominalWidth * _zoom * Math.Min(1, aspect * 1.42f)));
+                int width = Math.Max(1, (int)(TrueWidth(i) * _zoom));
                 int height = Math.Max(1, (int)(width / aspect));
                 _sizes[i] = new Size(width, height);
                 _offsets[i] = offset;

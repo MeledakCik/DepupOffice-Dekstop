@@ -125,7 +125,7 @@ namespace DepupOfficeDesktop.Forms
             header.Controls.Add(icon);
             header.Controls.Add(new Label
             {
-                Text = "Brankas Pribadi",
+                Text = "Brankas pribadi",
                 Font = Theme.FontHead(14f),
                 ForeColor = Theme.TEXT,
                 AutoSize = true,
@@ -388,7 +388,7 @@ namespace DepupOfficeDesktop.Forms
             Put(ShowPinToggle(txtPin1, txtPin2), 14);
             txtPin1.TextChanged += (s, e) => strength.SetPin(txtPin1.Text);
 
-            var btnCreate = Theme.CreateButton(_purpose == null ? "Buat PIN & Buka Brankas" : "Buat PIN & Lanjutkan", true, Theme.ACCENT, S(44), inner);
+            var btnCreate = Theme.CreateButton(_purpose == null ? "Buat PIN & Buka Brankas" : "Buat PIN & lanjutkan", true, Theme.ACCENT, S(44), inner);
             Put(btnCreate, 4);
             var lblErr = new Label { Font = Theme.FontBody(9f), ForeColor = Theme.ERROR, AutoEllipsis = true, UseMnemonic = false, Size = new Size(inner, S(26)), TextAlign = ContentAlignment.MiddleLeft };
             Put(lblErr, 8);
@@ -455,7 +455,7 @@ namespace DepupOfficeDesktop.Forms
             var (field, txtPin) = PinField("PIN", inner);
             Put(field, 8);
             Put(ShowPinToggle(txtPin), 14);
-            var btnUnlock = Theme.CreateButton(_purpose == null ? "Buka Brankas" : "Buka & Lanjutkan", true, Theme.ACCENT, S(44), inner);
+            var btnUnlock = Theme.CreateButton(_purpose == null ? "Buka Brankas" : "Buka & lanjutkan", true, Theme.ACCENT, S(44), inner);
             Put(btnUnlock, 4);
             var lblErr = new Label { Font = Theme.FontBody(9f), ForeColor = Theme.ERROR, AutoEllipsis = true, UseMnemonic = false, Size = new Size(inner, S(26)), TextAlign = ContentAlignment.MiddleLeft };
             Put(lblErr, 8);
@@ -623,7 +623,7 @@ namespace DepupOfficeDesktop.Forms
                 // bilah aksi atas (gaya toolbar)
                 bool narrow = w < S(600);
                 var bar = new Panel { Width = w, Height = S(44), Margin = new Padding(0, 0, 0, S(14)), BackColor = Theme.BG };
-                var btnAdd = Theme.CreateButton(narrow ? "+  Tambah Berkas" : "+  Tambah & Enkripsi Berkas", true, Theme.ACCENT, S(40), narrow ? S(170) : S(250));
+                var btnAdd = Theme.CreateButton(narrow ? "+  Tambah berkas" : "+  Tambah & enkripsi berkas", true, Theme.ACCENT, S(40), narrow ? S(170) : S(250));
                 btnAdd.Location = new Point(0, S(2));
                 btnAdd.Click += (s, e) => AddFiles();
                 var btnLock = Theme.CreateButton(narrow ? "Kunci" : "Kunci Brankas", false, Theme.AMBER, S(40), narrow ? S(100) : S(170));
@@ -650,7 +650,7 @@ namespace DepupOfficeDesktop.Forms
                 }
 
                 var files = VaultManager.ListEncryptedFiles();
-                var cap = new Label { Text = $"BERKAS TERENKRIPSI ({files.Count})", Font = Theme.FontLabel(8.5f), ForeColor = Theme.MUTED, AutoSize = true, Margin = new Padding(0, 0, 0, S(8)) };
+                var cap = new Label { Text = $"Berkas terenkripsi ({files.Count})", Font = Theme.FontLabel(8.5f), ForeColor = Theme.MUTED, AutoSize = true, Margin = new Padding(0, 0, 0, S(8)) };
                 flow.Controls.Add(cap);
 
                 if (files.Count == 0)
@@ -821,7 +821,7 @@ namespace DepupOfficeDesktop.Forms
             {
                 Title = "Pilih berkas untuk dienkripsi ke Brankas",
                 Multiselect = true,
-                Filter = "Semua Berkas (*.*)|*.*"
+                Filter = "Semua berkas (*.*)|*.*"
             };
             if (ofd.ShowDialog(this) != DialogResult.OK) return;
             string[] names = ofd.FileNames;

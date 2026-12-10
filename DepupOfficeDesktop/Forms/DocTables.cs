@@ -82,7 +82,6 @@ namespace DepupOfficeDesktop.Forms
         private readonly List<List<CellBox>> _rows = new();
         private bool _layoutPending;
         private int[] _colX = Array.Empty<int>();
-        internal const int PAD = 5;
 
         public TableHost(DocEditorForm ed, TablePart part)
         {
@@ -147,7 +146,7 @@ namespace DepupOfficeDesktop.Forms
                 {
                     var cell = row.Cells[ci];
                     int span = Math.Max(1, cell.Span);
-                    int w = DocEditorForm.CellTextWidth(_colX, col, span);
+                    int w = _ed.CellTextWidth(_colX, col, span);
                     Color? fill = cell.Fill is { } f ? ParaBox.ColorOf(f, Color.White) : null;
                     var panel = new CellPanel(fill ?? Color.White);
                     if (!cell.VCont)
@@ -191,8 +190,8 @@ namespace DepupOfficeDesktop.Forms
         private readonly List<int> _rowY = new();
 
         // potongan baris: jarak dalam sel hanya di atas potongan pertama dan di bawah potongan terakhir, agar isi sel menyambung
-        private int PadTop => Part.Slice == 0 ? PAD : 0;
-        private int PadBottom => Part.Slice == Part.Slices - 1 ? PAD : 0;
+        private int PadTop => Part.Slice == 0 ? DocEditorForm.CellPadY : 0;
+        private int PadBottom => Part.Slice == Part.Slices - 1 ? DocEditorForm.CellPadY : 0;
 
         private void DoLayout()
         {
@@ -203,7 +202,8 @@ namespace DepupOfficeDesktop.Forms
                 _rowY.Add(y);
                 int h = minH;
                 foreach (var c in cells) if (!c.Cell.VCont) h = Math.Max(h, c.Panel.Height + PadTop + PadBottom);
-                foreach (var c in cells) c.Panel.Location = new Point(_colX[Math.Min(c.Col, _colX.Length - 1)] + PAD, y + PadTop);
+                int padX = _ed.CellPadX;
+                foreach (var c in cells) c.Panel.Location = new Point(_colX[Math.Min(c.Col, _colX.Length - 1)] + padX, y + PadTop);
                 y += h;
             }
             _rowY.Add(y);

@@ -18,7 +18,7 @@ namespace DepupOfficeDesktop.Forms
         // ================= PITA ALAT (gaya Microsoft Excel) =================
 
         private OfficeRibbon _ribbon = null!;
-        private OfficeButton? _boldTool, _italicTool, _underlineTool, _strikeTool, _fillTool, _mergeTool, _gridTool, _showAllTool;
+        private OfficeButton? _boldTool, _italicTool, _underlineTool, _strikeTool, _fillTool, _borderTool, _mergeTool, _gridTool, _showAllTool;
         private OfficeButton[]? _alignTools;
         private readonly ToolTip _ribbonTips = new();
         private static readonly string[] RibbonTabNames = { "Beranda", "Sisipkan", "Rumus", "Tampilan" };
@@ -49,7 +49,7 @@ namespace DepupOfficeDesktop.Forms
             switch (tab)
             {
                 case 0:   // Beranda
-                    page.Group("Papan Klip")
+                    page.Group("Papan klip")
                         .Large(Tool("paste", "Tempel", "Tempel (Ctrl+V)", PasteAtActive, OfficeButtonKind.Large))
                         .Stack(Tool("cut", "Potong", "Potong (Ctrl+X)", () => CopySelection(cut: true)),
                                Tool("copy", "Salin", "Salin (Ctrl+C)", () => CopySelection()));
@@ -59,17 +59,28 @@ namespace DepupOfficeDesktop.Forms
                     _strikeTool = IconTool("strike", "Coret (Ctrl+5)", ToggleStrikeSelection);
                     _fillTool = IconTool("fill", "Warna isi sel", () => ShowFillMenu(_fillTool!), menu: true);
                     _fillTool.Swatch = Color.White;
+                    _borderTool = IconTool("border", "Garis tepi sel", () => ShowBorderMenu(_borderTool!), menu: true);
                     page.Group("Font").Rows(
                         new Control[] { _boldTool, _italicTool, _underlineTool, _strikeTool },
-                        new Control[] { _fillTool, IconTool("format_clear", "Hapus format (tebal, miring & warna isi)", ClearFormatSelection) });
+                        new Control[] { _borderTool, _fillTool, IconTool("format_clear", "Hapus format (huruf, warna isi, format angka & garis tepi)", ClearFormatSelection) });
                     _alignTools = new[]
                     {
                         IconTool("align_left", "Rata kiri (Ctrl+L)", () => SetAlignSelection(HAlign.LEFT)),
                         IconTool("align_center", "Rata tengah (Ctrl+E)", () => SetAlignSelection(HAlign.CENTER)),
                         IconTool("align_right", "Rata kanan (Ctrl+R)", () => SetAlignSelection(HAlign.RIGHT)),
                     };
-                    _mergeTool = Tool("merge", "Gabung & Tengahkan", "Gabung & tengahkan sel terpilih, atau pisahkan sel gabungan (seret / Shift+klik untuk memilih)", () => ToggleMerge(SelRange()));
+                    _mergeTool = Tool("merge", "Gabung & tengahkan", "Gabung & tengahkan sel terpilih, atau pisahkan sel gabungan (seret / Shift+klik untuk memilih)", () => ToggleMerge(SelRange()));
                     page.Group("Perataan").Rows(_alignTools, new Control[] { _mergeTool });
+                    page.Group("Angka").Rows(
+                        new Control[] { NumFmtBox() },
+                        new Control[]
+                        {
+                            IconTool("currency", "Format mata uang (Ctrl+Shift+4)", () => SetNumFmtSelection(SheetFormat.Currency(_currentCurrency))),
+                            IconTool("percent", "Format persen (Ctrl+Shift+5)", () => SetNumFmtSelection(SheetFormat.Percent)),
+                            IconTool("thousands", "Pemisah ribuan", ThousandsSelection),
+                            IconTool("dec_inc", "Tambah desimal", () => AdjustDecimalsSelection(+1)),
+                            IconTool("dec_dec", "Kurangi desimal", () => AdjustDecimalsSelection(-1)),
+                        });
                     page.Group("Sel")
                         .Large(Tool("row_add", "Sisipkan", "Sisipkan baris atau kolom", () => ShowInsertMenu(), OfficeButtonKind.Large, menu: true))
                         .Large(Tool("row_del", "Hapus", "Hapus baris atau kolom terakhir", () => ShowDeleteMenu(), OfficeButtonKind.Large, menu: true))
@@ -79,7 +90,7 @@ namespace DepupOfficeDesktop.Forms
                     edit.Large(Tool("trash", "Bersihkan", "Hapus isi sel terpilih (Delete)", ClearContentsSelection, OfficeButtonKind.Large));
                     break;
                 case 1:   // Sisipkan
-                    page.Group("Baris & Kolom")
+                    page.Group("Baris & kolom")
                         .Large(Tool("row_add", "Baris", "Tambah baris di akhir lembar", AddRow, OfficeButtonKind.Large))
                         .Large(Tool("col_add", "Kolom", "Tambah kolom di akhir lembar", AddColumn, OfficeButtonKind.Large))
                         .Stack(Tool("row_del", "Hapus baris", "Hapus baris terakhir", RemoveLastRow),
@@ -93,16 +104,16 @@ namespace DepupOfficeDesktop.Forms
                     }, OfficeButtonKind.Large, menu: true));
                     break;
                 case 2:   // Rumus
-                    page.Group("Pustaka Fungsi")
+                    page.Group("Pustaka fungsi")
                         .Large(Tool("sum", "Jumlah\notomatis", "Jumlah otomatis: SUM angka di atas sel aktif", AutoSumActive, OfficeButtonKind.Large))
-                        .Large(Tool("fx", "Sisipkan\nFungsi", "Sisipkan fungsi ke sel aktif", () => ShowFunctionMenu(FunctionGroups.SelectMany(g => g.Fns).ToArray()), OfficeButtonKind.Large, menu: true))
+                        .Large(Tool("fx", "Sisipkan\nfungsi", "Sisipkan fungsi ke sel aktif", () => ShowFunctionMenu(FunctionGroups.SelectMany(g => g.Fns).ToArray()), OfficeButtonKind.Large, menu: true))
                         .Stack(FunctionGroups.Take(3).Select(g => (Control)Tool(null, g.Name, "Fungsi " + g.Name.ToLowerInvariant(), () => ShowFunctionMenu(g.Fns), menu: true)).ToArray())
                         .Stack(FunctionGroups.Skip(3).Select(g => (Control)Tool(null, g.Name, "Fungsi " + g.Name.ToLowerInvariant(), () => ShowFunctionMenu(g.Fns), menu: true)).ToArray());
                     break;
                 default:  // Tampilan
-                    page.Group("Tampilan Buku Kerja")
+                    page.Group("Tampilan buku kerja")
                         .Large(Tool("sheet", "Normal", "Tampilan lembar (grid)", () => SetDocMode(false), OfficeButtonKind.Large))
-                        .Large(Tool("doc", "Mode\nDokumen", "Pratinjau halaman A4 seperti hasil cetak", () => SetDocMode(true), OfficeButtonKind.Large));
+                        .Large(Tool("doc", "Mode\ndokumen", "Pratinjau halaman A4 seperti hasil cetak", () => SetDocMode(true), OfficeButtonKind.Large));
                     _gridTool = Tool("grid", "Garis kisi", "Tampilkan / sembunyikan garis kisi (juga di halaman cetak)", ToggleGridlines);
                     page.Group("Tampilkan").Stack(_gridTool);
                     _showAllTool = Tool("col_add", "Tampilkan semua", "Tampilkan kolom yang disembunyikan", ShowAllColumns);
@@ -212,7 +223,7 @@ namespace DepupOfficeDesktop.Forms
             _ribbon.ShowFileMenu(m);
         }
 
-        /// <summary>Tombol pita mengikuti sel aktif: tebal, perataan, warna isi, gabungan, garis kisi.</summary>
+        /// <summary>Tombol pita mengikuti sel aktif: tebal, perataan, warna isi, gabungan, format angka, garis kisi.</summary>
         private void RefreshRibbon()
         {
             if (_gridTool != null) _gridTool.Checked = _currentGridlines;
@@ -226,6 +237,11 @@ namespace DepupOfficeDesktop.Forms
                 for (int i = 0; i < 3; i++) _alignTools[i].Checked = cell?.Align == HAlign.LEFT + i;
             if (_fillTool != null) _fillTool.Swatch = cell?.BgColor ?? Color.White;
             if (_mergeTool != null) _mergeTool.Checked = MergeAt(_activeRow, _activeCol) != null;
+            if (_numFmtBox != null)
+            {
+                int kind = (int)SheetFormat.KindOf(cell?.NumFmt);
+                if (_numFmtBox.SelectedIndex != kind) _numFmtBox.SelectedIndex = kind;
+            }
         }
     }
 }

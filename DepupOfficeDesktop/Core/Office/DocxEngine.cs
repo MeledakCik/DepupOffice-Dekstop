@@ -121,7 +121,7 @@ namespace DepupOfficeDesktop.Core.Office
     {
         public static string Label(StdStyle s) => s switch
         {
-            StdStyle.Title => "Judul Dokumen", StdStyle.Subtitle => "Subjudul", StdStyle.H1 => "Judul 1", StdStyle.H2 => "Judul 2", StdStyle.H3 => "Judul 3", StdStyle.Quote => "Kutipan", _ => "Normal"
+            StdStyle.Title => "Judul dokumen", StdStyle.Subtitle => "Subjudul", StdStyle.H1 => "Judul 1", StdStyle.H2 => "Judul 2", StdStyle.H3 => "Judul 3", StdStyle.Quote => "Kutipan", _ => "Normal"
         };
         public static string WordName(StdStyle s) => s switch
         {
@@ -368,14 +368,39 @@ namespace DepupOfficeDesktop.Core.Office
             catch { try { File.Delete(tmp); } catch { } throw; }
         }
 
-        /// <summary>Dokumen kosong baru (A4, margin 2,54 cm) yang bisa langsung diedit lalu disimpan.</summary>
-        public static DocxDocument? CreateBlank(string path)
+        /// <summary>Format dasar dokumen baru: jenis &amp; ukuran huruf, spasi baris (240 = 1,0) dan jarak setelah paragraf (twip).</summary>
+        public sealed record BlankFormat(string Font = "Calibri", float SizePt = 11f, int Line = 276, int After = 160);
+
+        /// <summary>
+        /// Dokumen kosong baru (A4, margin 2,54 cm) yang bisa langsung diedit lalu disimpan. Format dasarnya ditulis di styles.xml,
+        /// jadi editor, berkas tersimpan, dan Microsoft Word menampilkan huruf &amp; spasi yang sama.
+        /// </summary>
+        public static DocxDocument? CreateBlank(string path, BlankFormat? format = null)
         {
+            var bf = format ?? new BlankFormat();
+            string face = XmlLite.Esc(string.IsNullOrWhiteSpace(bf.Font) ? "Calibri" : bf.Font.Trim());
+            int sz = Math.Clamp((int)Math.Round(bf.SizePt * 2), 2, 3276);
+            int line = Math.Clamp(bf.Line, 120, 1440), after = Math.Clamp(bf.After, 0, 1584);
+            const string X = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+            const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
             using (var fs = File.Create(path))
             using (var z = new ZipArchive(fs, ZipArchiveMode.Create))
             {
                 void Put(string n, string x) { using var w = new StreamWriter(z.CreateEntry(n).Open(), new UTF8Encoding(false)); w.Write(x); }
-                Put("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>");
+                Put("[Content_Types].xml", X + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+                    "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>" +
+                    "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>" +
+                    "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/></Types>");
+                Put("word/_rels/document.xml.rels", X + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                    "<Relationship Id=\"rId1\" Type=\"" + REL_STYLES + "\" Target=\"styles.xml\"/>" +
+                    "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/></Relationships>");
+                // bahasa id-ID: Word memeriksa ejaan dalam bahasa Indonesia, sama dengan bilah status editor
+                Put("word/styles.xml", X + "<w:styles xmlns:w=\"" + W + "\"><w:docDefaults><w:rPrDefault><w:rPr>" +
+                    $"<w:rFonts w:ascii=\"{face}\" w:hAnsi=\"{face}\" w:eastAsia=\"{face}\" w:cs=\"{face}\"/><w:sz w:val=\"{sz}\"/><w:szCs w:val=\"{sz}\"/><w:lang w:val=\"id-ID\" w:eastAsia=\"en-US\" w:bidi=\"ar-SA\"/>" +
+                    $"</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"{after}\" w:line=\"{line}\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>" +
+                    "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style></w:styles>");
+                // tanpa compatibilityMode 15 Word membuka dokumen baru dalam "Mode Kompatibilitas"
+                Put("word/settings.xml", X + "<w:settings xmlns:w=\"" + W + "\"><w:defaultTabStop w:val=\"720\"/><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat></w:settings>");
                 Put("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>");
                 Put("word/document.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body><w:p/><w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>");
             }
@@ -894,10 +919,14 @@ namespace DepupOfficeDesktop.Core.Office
             return sb.ToString();
         }
 
+        /// <summary>
+        /// styles.xml untuk dokumen yang belum punya bagian gaya. Format dasarnya sama dengan yang ditampilkan editor untuk dokumen
+        /// seperti itu (<see cref="HARD"/>: Calibri 10 pt, spasi tunggal, tanpa jarak paragraf), jadi isi tidak berubah ukuran setelah disimpan.
+        /// </summary>
         public static string Fresh(string add) =>
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
-            "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr></w:rPrDefault>" +
-            "<w:pPrDefault><w:pPr><w:spacing w:after=\"120\"/></w:pPr></w:pPrDefault></w:docDefaults>" +
+            "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr></w:rPrDefault>" +
+            "<w:pPrDefault><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>" +
             "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style>" + add + "</w:styles>";
 
         private void ReadStyle(List<XTok> toks, Rng r)

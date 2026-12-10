@@ -168,7 +168,7 @@ namespace DepupOfficeDesktop.Core
 
         // isi gaya per xf yang tidak bisa ditulis ulang editor (lihat ParseStyles)
         private const int LossNumFmt = 1, LossBorder = 2, LossFont = 4, LossAlign = 8, LossFill = 16;
-        private const string LabelNumFmt = "format angka (tanggal, persen, mata uang, desimal)";
+        private const string LabelNumFmt = "format angka khusus yang tidak dikenali";
 
         private sealed record SheetEntry(string Name, string? RelId, bool Hidden);
         private sealed record Rel(string Target, string Type);
@@ -314,7 +314,7 @@ namespace DepupOfficeDesktop.Core
             }
             if (sheets.Count == 0 && (firstOnly || skipped.Count == 0)) return null;
             if ((styleLoss & LossNumFmt) != 0) unsupported.Add(LabelNumFmt);
-            if ((styleLoss & LossBorder) != 0) unsupported.Add("garis tepi sel");
+            if ((styleLoss & LossBorder) != 0) unsupported.Add("warna atau garis miring pada garis tepi sel");
             if ((styleLoss & LossFont) != 0) unsupported.Add("warna, ukuran, atau jenis huruf per sel");
             if ((styleLoss & LossAlign) != 0) unsupported.Add("perataan vertikal / teks terbungkus");
             if ((styleLoss & LossFill) != 0) unsupported.Add("warna isi dari tema atau pola");
@@ -462,8 +462,9 @@ namespace DepupOfficeDesktop.Core
 
         /// <summary>
         /// cellXfs styles.xml → gaya sel (Android XlsxBookReader.readStyles): font tebal/miring/garis bawah/coret, isi pola
-        /// padat berwarna rgb, perataan mendatar. Untuk setiap xf juga dicatat apa yang TIDAK bisa ditulis ulang editor
-        /// (format angka, garis tepi, huruf yang berbeda dari huruf bawaan buku kerja, perataan vertikal, isi warna tema).
+        /// padat berwarna rgb, perataan mendatar, format angka, garis tepi. Untuk setiap xf juga dicatat apa yang TIDAK bisa
+        /// ditulis ulang editor (format angka bawaan yang tidak dikenal, warna/garis miring garis tepi, huruf yang berbeda dari
+        /// huruf bawaan buku kerja, perataan vertikal, isi warna tema).
         /// </summary>
         private static (List<SheetStyle> Xfs, List<int> Loss) ParseStyles(byte[] data)
         {
@@ -473,6 +474,8 @@ namespace DepupOfficeDesktop.Core
             var fills = new List<int>();
             var fillLoss = new List<bool>();
             var borderLoss = new List<bool>();
+            var borders = new List<int>();
+            var numFmts = new Dictionary<int, string>();
             var xfs = new List<SheetStyle>();
             var loss = new List<int>();
             try
@@ -483,8 +486,9 @@ namespace DepupOfficeDesktop.Core
                 SheetStyle? font = null;
                 string fName = "", fSize = "", fColor = "", fVert = "";
                 bool inFill = false, solid = false, fillOdd = false; int fillColor = 0;
-                bool inBorder = false, borderLines = false;
-                int xfFont = -1, xfFill = 0, xfAlign = HAlign.AUTO, xfLoss = 0; bool inXf = false;
+                bool inBorder = false, borderOdd = false;
+                int borderVal = 0, borderSide = -1;
+                int xfFont = -1, xfFill = 0, xfAlign = HAlign.AUTO, xfLoss = 0, xfBorder = 0; string? xfNumFmt = null; bool inXf = false;
                 static bool On(string? v) => v != "0" && v != "false";
                 void FinishFont()
                 {
@@ -495,7 +499,11 @@ namespace DepupOfficeDesktop.Core
                 void FinishXf()
                 {
                     var f = xfFont >= 0 && xfFont < fonts.Count ? fonts[xfFont] : SheetStyle.Default;
-                    xfs.Add(f with { Align = xfAlign, Fill = xfFill >= 0 && xfFill < fills.Count ? fills[xfFill] : 0 });
+                    xfs.Add(f with
+                    {
+                        Align = xfAlign, Fill = xfFill >= 0 && xfFill < fills.Count ? fills[xfFill] : 0,
+                        NumFmt = xfNumFmt, Border = xfBorder >= 0 && xfBorder < borders.Count ? borders[xfBorder] : 0
+                    });
                     if (xfFont >= 0 && xfFont < fontLoss.Count && fontLoss[xfFont]) xfLoss |= LossFont;
                     if (xfFill >= 0 && xfFill < fillLoss.Count && fillLoss[xfFill]) xfLoss |= LossFill;
                     loss.Add(xfLoss);
@@ -542,12 +550,34 @@ namespace DepupOfficeDesktop.Core
                                     fillColor = unchecked((int)0xFF000000) | c;
                                 else fillOdd |= solid;   // warna tema / indeks: tidak dipetakan editor
                                 break;
-                            case "border" when section == "borders":
-                                inBorder = true; borderLines = false;
-                                if (empty) { borderLoss.Add(false); inBorder = false; }
+                            case "numFmt" when section == "numFmts":
+                                if (int.TryParse(r.GetAttribute("numFmtId"), out int nfId)) numFmts[nfId] = r.GetAttribute("formatCode") ?? "General";
                                 break;
-                            case "left" or "right" or "top" or "bottom" or "diagonal" or "start" or "end" when inBorder:
-                                borderLines |= r.GetAttribute("style") is { } bs && bs != "none";
+                            case "border" when section == "borders":
+                                inBorder = true; borderOdd = false; borderVal = 0; borderSide = -1;
+                                if (empty) { borders.Add(0); borderLoss.Add(false); inBorder = false; }
+                                break;
+                            case "left" or "right" or "top" or "bottom" or "diagonal" or "start" or "end" or "vertical" or "horizontal" when inBorder:
+                            {
+                                string? bs = r.GetAttribute("style");
+                                int style = SheetBorder.FromXml(bs);
+                                borderSide = n switch { "left" or "start" => SheetBorder.LEFT, "top" => SheetBorder.TOP, "right" or "end" => SheetBorder.RIGHT, "bottom" => SheetBorder.BOTTOM, _ => -1 };
+                                if (borderSide < 0) borderOdd |= style != SheetBorder.NONE;   // garis miring / dalam rentang: tidak dipetakan
+                                else
+                                {
+                                    borderVal = SheetBorder.Set(borderVal, borderSide, style);
+                                    borderOdd |= !SheetBorder.IsExact(bs);
+                                    if (style == SheetBorder.NONE) borderSide = -1;
+                                }
+                                if (empty) borderSide = -1;
+                                break;
+                            }
+                            case "color" when inBorder && borderSide >= 0:
+                                // garis hitam / otomatis saja yang disimpan ulang sama
+                                bool black = r.GetAttribute("auto") is "1" or "true" || r.GetAttribute("indexed") is "64" or "8"
+                                    || r.GetAttribute("theme") == "1" && r.GetAttribute("tint") is null or "0"
+                                    || r.GetAttribute("rgb") is { Length: >= 6 } brgb && brgb[^6..] == "000000";
+                                borderOdd |= !black;
                                 break;
                             case "xf" when section == "cellXfs":
                                 inXf = true;
@@ -555,8 +585,15 @@ namespace DepupOfficeDesktop.Core
                                 xfFill = int.TryParse(r.GetAttribute("fillId"), out int li) ? li : 0;
                                 xfAlign = HAlign.AUTO;
                                 xfLoss = 0;
-                                if (int.TryParse(r.GetAttribute("numFmtId"), out int nf) && nf != 0) xfLoss |= LossNumFmt;
-                                if (int.TryParse(r.GetAttribute("borderId"), out int bi) && bi >= 0 && bi < borderLoss.Count && borderLoss[bi]) xfLoss |= LossBorder;
+                                xfNumFmt = null;
+                                if (int.TryParse(r.GetAttribute("numFmtId"), out int nf) && nf != 0)
+                                {
+                                    string? fc = numFmts.TryGetValue(nf, out var custom) ? custom : Office.NumFmt.BuiltIn(nf);
+                                    if (fc == null) xfLoss |= LossNumFmt;   // bawaan Asia Timur tanpa definisi
+                                    else if (!fc.Equals("General", StringComparison.OrdinalIgnoreCase)) xfNumFmt = fc;
+                                }
+                                xfBorder = int.TryParse(r.GetAttribute("borderId"), out int bi) ? bi : 0;
+                                if (bi >= 0 && bi < borderLoss.Count && borderLoss[bi]) xfLoss |= LossBorder;
                                 if (empty) FinishXf();
                                 break;
                             case "alignment" when inXf:
@@ -585,7 +622,8 @@ namespace DepupOfficeDesktop.Core
                                 }
                                 break;
                             case "fill" when inFill: fills.Add(solid ? fillColor : 0); fillLoss.Add(fillOdd); inFill = false; break;
-                            case "border" when inBorder: borderLoss.Add(borderLines); inBorder = false; break;
+                            case "left" or "right" or "top" or "bottom" or "start" or "end" when inBorder: borderSide = -1; break;
+                            case "border" when inBorder: borders.Add(borderVal); borderLoss.Add(borderOdd); inBorder = false; break;
                             case "xf" when inXf && section == "cellXfs": FinishXf(); break;
                             case "cellXfs": return (xfs, loss);
                         }
@@ -653,7 +691,6 @@ namespace DepupOfficeDesktop.Core
                                 val.Clear();
                                 formula.Clear();
                                 masterSi = -1;
-                                if (cellType == "d") styleLoss |= LossNumFmt;   // tanggal ISO: jadi teks
                                 // gaya sel (juga sel kosong bergaya, mis. isi warna): dicatat di tag awal karena <c/> tanpa tag akhir
                                 if (row >= 0 && col >= 0 && int.TryParse(r.GetAttribute("s"), out int si) && si > 0)
                                 {
@@ -750,6 +787,17 @@ namespace DepupOfficeDesktop.Core
                                     string text = val.ToString();
                                     if (cellType == "s" && int.TryParse(text.Trim(), out int sIdx) && sIdx >= 0 && sIdx < shared.Count)
                                         text = shared[sIdx];
+                                    else if (cellType == "d" && text.Length > 0)
+                                    {
+                                        // tanggal ISO 8601 (t="d"): nomor seri Excel, format tanggal selnya yang menampilkannya
+                                        if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var iso))
+                                        {
+                                            double serial = (iso - new DateTime(1899, 12, 30, 0, 0, 0, iso.Kind)).TotalDays;
+                                            string inv = serial.ToString("R", CultureInfo.InvariantCulture);
+                                            text = editing ? SheetNumber.FromInvariant(inv) : inv;
+                                        }
+                                        else styleLoss |= LossNumFmt;
+                                    }
                                     else if (editing && cellType is "" or "n" && text.Length > 0)
                                         // koma desimal seperti hasil rumus di editor; 1.234 (satu koma dua…) tidak terbaca 1234
                                         text = SheetNumber.FromInvariant(formula.Length > 0 ? SheetNumber.Shorten(text) : text);

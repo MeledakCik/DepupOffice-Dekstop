@@ -217,11 +217,11 @@ namespace DepupOfficeDesktop.Forms
                 switch (c)
                 {
                     case '\n':
+                        // pindah baris di paragraf yang sama (VT di ParaBox): tanpa spasi paragraf, baris berikutnya memakai
+                        // indentasi baris lanjutan, sama dengan Word dan RichEdit
                         Commit(i);
                         EndLine(i, G[i], true);
-                        // paragraf RichEdit berikutnya: spasi sesudah + sebelum, indentasi baris pertama lagi
-                        total += after + before;
-                        lineStart = i + 1; avail = availFirst; start = startFirst;
+                        lineStart = i + 1;
                         break;
                     case ' ':
                         Commit(i);

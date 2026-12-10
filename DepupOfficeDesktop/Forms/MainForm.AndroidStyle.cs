@@ -30,7 +30,6 @@ namespace DepupOfficeDesktop.Forms
         {
             ["Ambil gambar"] = (CardIcon.ImagePdf, Tone.Pdf),
             ["Anti-kopi & anti-cetak"] = (CardIcon.Lock, Tone.Primary),
-            ["Baca Lantang"] = (CardIcon.Speaker, Tone.Primary),
             ["Baca lantang"] = (CardIcon.Speaker, Tone.Primary),
             ["Brankas pribadi"] = (CardIcon.Lock, Tone.Primary),
             ["CV / Resume"] = (CardIcon.Person, Tone.Doc),
@@ -78,7 +77,7 @@ namespace DepupOfficeDesktop.Forms
             ["Pisah PDF"] = (CardIcon.Cut, Tone.Pdf),
             ["Privasi & tentang aplikasi"] = (CardIcon.Shield, Tone.Success),
             ["Pustaka TTD & stempel"] = (CardIcon.Signature, Tone.Success),
-            ["QR Code"] = (CardIcon.Qr, Tone.Primary),
+            ["Kode QR"] = (CardIcon.Qr, Tone.Primary),
             ["Ringkas dokumen"] = (CardIcon.Note, Tone.Primary),
             ["Salin untuk dibagikan"] = (CardIcon.Share, Tone.Primary),
             ["Simpan salinan"] = (CardIcon.Download, Tone.Primary),

@@ -386,7 +386,7 @@ namespace DepupOfficeDesktop.Forms
         /// coretan / foto stempel di kertas putih — opsional disimpan ke pustaka untuk dipakai lagi.
         /// <paramref name="manageOnly"/> = hanya mengelola pustaka (tanpa mengembalikan gambar).
         /// </summary>
-        public static Bitmap? PickStamp(IWin32Window owner, string title = "Pustaka Tanda Tangan & Stempel", bool manageOnly = false)
+        public static Bitmap? PickStamp(IWin32Window owner, string title = "Pustaka tanda tangan & stempel", bool manageOnly = false)
         {
             using var d = new Dlg(title, manageOnly ? "TTD & stempel tersimpan di PC ini (folder privat aplikasi). Klik kanan untuk menghapus."
                 : "Klik TTD/stempel tersimpan untuk memakainya, atau gambar yang baru di kotak bawah.", 600, 760);
@@ -432,7 +432,7 @@ namespace DepupOfficeDesktop.Forms
                 if (save.Checked || manageOnly) { SignatureLibrary.Save(name.Text, bmp); Refresh(); }
                 return bmp;
             }
-            d.Action(manageOnly ? "Simpan Coretan" : "Pakai Coretan", true, () =>
+            d.Action(manageOnly ? "Simpan coretan" : "Pakai coretan", true, () =>
             {
                 var bmp = pad.IsEmpty ? null : pad.ToBitmap();
                 if (bmp == null) { Theme.Toast(d, "Coretan masih kosong"); return; }

@@ -74,7 +74,8 @@ public sealed class SheetDocModeTests
             var doc = form.CurrentDoc();
             var cells = doc.Grids[0].Rows;
             Assert.Equal(Show(1, 1), cells[1][1].Text);
-            Assert.Equal("2.469", cells[1][2].Text);       // hasil rumus, format id-ID seperti di grid
+            Assert.Equal("Rp2.469", cells[1][2].Text);     // hasil rumus dalam format rupiah kolom Harga, sama dengan grid
+            Assert.Equal(Show(1, 2), cells[1][2].Text);
             Assert.True(cells[1][1].Num);                   // angka rata kanan
             Assert.False(cells[1][0].Num);
             Assert.True(cells[1][0].Bold);

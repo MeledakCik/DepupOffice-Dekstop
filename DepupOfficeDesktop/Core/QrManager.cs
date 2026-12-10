@@ -68,14 +68,14 @@ namespace DepupOfficeDesktop.Core
                 string? stego = ExtractPayloadStego(bmp);
                 if (!string.IsNullOrWhiteSpace(stego))
                 {
-                    results.Add(new QrResult(stego, "QR Code"));
+                    results.Add(new QrResult(stego, "Kode QR"));
                     return results;
                 }
 
                 string sig = ComputeBitmapSignature(bmp);
                 if (_localQrRegistry.TryGetValue(sig, out string? cached) && !string.IsNullOrWhiteSpace(cached))
                 {
-                    results.Add(new QrResult(cached, "QR Code"));
+                    results.Add(new QrResult(cached, "Kode QR"));
                     return results;
                 }
 
@@ -84,9 +84,9 @@ namespace DepupOfficeDesktop.Core
                 {
                     string? decoded = TryDecodeIsoQrMatrix(bmp);
                     if (!string.IsNullOrWhiteSpace(decoded))
-                        results.Add(new QrResult(decoded, "QR Code"));
+                        results.Add(new QrResult(decoded, "Kode QR"));
                     else
-                        results.Add(new QrResult("QR Code Terdeteksi (Gunakan gambar resolusi penuh untuk dekode byte langsung)", "QR Code"));
+                        results.Add(new QrResult("Kode QR terdeteksi, tetapi isinya belum terbaca. Coba gambar beresolusi penuh.", "Kode QR"));
                 }
             }
             catch (Exception ex) { AppLog.Write("Pindai QR dari gambar gagal", ex); }

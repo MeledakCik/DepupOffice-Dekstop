@@ -26,6 +26,7 @@ namespace DepupOfficeDesktop.Forms
         private bool _dirty;
         private int _cur, _sel = -1;
         private readonly List<Snap> _undo = new(), _redo = new();
+        private OfficeButton? _undoBtn, _redoBtn;
         private List<SlideItem>? _clip;
 
         private readonly CanvasView _canvas = new();
@@ -70,7 +71,7 @@ namespace DepupOfficeDesktop.Forms
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Theme.BG;
             KeyPreview = true;
-            _name = "Presentasi Baru";
+            _name = "Presentasi baru";
             _deck = SlideDeck.Create(template);
 
             if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
@@ -230,8 +231,9 @@ namespace DepupOfficeDesktop.Forms
             _title = new Label { AutoSize = true, Font = Theme.FontHead(12f), ForeColor = Theme.TEXT, UseMnemonic = false };
             var top = new OfficeHeader(OfficeApp.PowerPoint, _title, Close);
             top.AddQuick("save", "Simpan (Ctrl+S)", () => Save());
-            top.AddQuick("undo", "Urungkan (Ctrl+Z)", Undo);
-            top.AddQuick("redo", "Ulangi (Ctrl+Y)", Redo);
+            _undoBtn = top.AddQuick("undo", "Urungkan (Ctrl+Z)", Undo);
+            _redoBtn = top.AddQuick("redo", "Ulangi (Ctrl+Y)", Redo);
+            PaintUndo();
             top.AddAction("Putar", "Putar dari awal (F5) — Shift+F5 dari slide ini", false, () => Play(false));
             top.AddAction("Simpan", "Simpan (Ctrl+S)", true, () => Save());
 
@@ -249,7 +251,7 @@ namespace DepupOfficeDesktop.Forms
             _size.SelectionChangeCommitted += (s, e) => BeginInvoke(new Action(ApplySize));
             _size.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; ApplySize(); _canvas.Focus(); } };
 
-            _ribbon = new OfficeRibbon(OfficeApp.PowerPoint, new[] { "Beranda", "Sisipkan", "Desain", "Peragaan Slide" }, BuildRibbonTab);
+            _ribbon = new OfficeRibbon(OfficeApp.PowerPoint, new[] { "Beranda", "Sisipkan", "Desain", "Peragaan slide" }, BuildRibbonTab);
             _ribbon.FileMenuRequested += _ => ShowFileMenu();
             _ribbon.TabChanged += _ => UpdateRibbon();
 
@@ -357,13 +359,13 @@ namespace DepupOfficeDesktop.Forms
             switch (tab)
             {
                 case 0:   // Beranda
-                    page.Group("Papan Klip")
+                    page.Group("Papan klip")
                         .Large(Tb("paste", "Tempel", "Tempel (Ctrl+V)", Paste, OfficeButtonKind.Large))
                         .Stack(AnyKind(Tb("cut", "Potong", "Potong (Ctrl+X)", () => CopySelected(true))),
                                AnyKind(Tb("copy", "Salin", "Salin (Ctrl+C)", () => CopySelected(false))),
                                AnyKind(Tb("duplicate", "Duplikat", "Duplikat elemen (Ctrl+D)", DuplicateSelected)));
                     page.Group("Slide")
-                        .Large(MenuTb("slide_new", "Slide\nBaru", "Tambah slide (Ctrl+M)", () => LayoutItems(AddSlide), OfficeButtonKind.Large))
+                        .Large(MenuTb("slide_new", "Slide\nbaru", "Tambah slide (Ctrl+M)", () => LayoutItems(AddSlide), OfficeButtonKind.Large))
                         .Stack(MenuTb("layout", "Tata letak", "Ganti tata letak slide ini (teks tetap)", () => LayoutItems(ApplyLayout)),
                                Tb("duplicate", "Duplikat slide", "Duplikat slide", DuplicateSlide),
                                Tb("trash", "Hapus slide", "Hapus slide ini", DeleteSlide));
@@ -398,10 +400,10 @@ namespace DepupOfficeDesktop.Forms
                                })));
                     break;
                 case 1:   // Sisipkan
-                    page.Group("Slide").Large(MenuTb("slide_new", "Slide\nBaru", "Tambah slide (Ctrl+M)", () => LayoutItems(AddSlide), OfficeButtonKind.Large));
+                    page.Group("Slide").Large(MenuTb("slide_new", "Slide\nbaru", "Tambah slide (Ctrl+M)", () => LayoutItems(AddSlide), OfficeButtonKind.Large));
                     page.Group("Gambar").Large(Tb("image", "Gambar", "Sisipkan gambar (atau seret / tempel Ctrl+V)", InsertImageDialog, OfficeButtonKind.Large));
                     page.Group("Ilustrasi").Large(MenuTb("shape", "Bentuk", "Sisipkan bentuk", ShapeItems, OfficeButtonKind.Large));
-                    page.Group("Teks").Large(Tb("textbox", "Kotak\nTeks", "Sisipkan kotak teks", InsertText, OfficeButtonKind.Large));
+                    page.Group("Teks").Large(Tb("textbox", "Kotak\nteks", "Sisipkan kotak teks", InsertText, OfficeButtonKind.Large));
                     break;
                 case 2:   // Desain
                     var themes = page.Group("Tema");
@@ -414,12 +416,12 @@ namespace DepupOfficeDesktop.Forms
                         themes.Large(b);
                     }
                     page.Group("Sesuaikan")
-                        .Large(MenuTb("background", "Format\nLatar", "Warna latar slide", BackgroundItems, OfficeButtonKind.Large));
+                        .Large(MenuTb("background", "Format\nlatar", "Warna latar slide", BackgroundItems, OfficeButtonKind.Large));
                     break;
-                default:  // Peragaan Slide
-                    page.Group("Mulai Peragaan Slide")
-                        .Large(Tb("slideshow", "Dari\nAwal", "Putar dari awal (F5)", () => Play(false), OfficeButtonKind.Large))
-                        .Large(Tb("play_from", "Dari Slide\nSaat Ini", "Putar dari slide ini (Shift+F5)", () => Play(true), OfficeButtonKind.Large));
+                default:  // Peragaan slide
+                    page.Group("Mulai peragaan slide")
+                        .Large(Tb("slideshow", "Dari\nawal", "Putar dari awal (F5)", () => Play(false), OfficeButtonKind.Large))
+                        .Large(Tb("play_from", "Dari slide\nsaat ini", "Putar dari slide ini (Shift+F5)", () => Play(true), OfficeButtonKind.Large));
                     page.Group("Ekspor").Large(Tb("pdf", "Ekspor\nPDF", "Simpan semua slide sebagai PDF", ExportPdf, OfficeButtonKind.Large));
                     break;
             }
@@ -508,6 +510,14 @@ namespace DepupOfficeDesktop.Forms
             _undo.Add(s);
             if (_undo.Count > 80) _undo.RemoveAt(0);
             _redo.Clear();
+            PaintUndo();
+        }
+
+        /// <summary>Urungkan/Ulangi redup bila riwayatnya kosong (sama dengan editor Spreadsheet).</summary>
+        private void PaintUndo()
+        {
+            if (_undoBtn != null) _undoBtn.Enabled = _undo.Count > 0;
+            if (_redoBtn != null) _redoBtn.Enabled = _redo.Count > 0;
         }
 
         /// <summary>Satu perubahan yang bisa diurungkan.</summary>
@@ -540,6 +550,7 @@ namespace DepupOfficeDesktop.Forms
             _redo.Add(Snapshot());
             var s = _undo[^1]; _undo.RemoveAt(_undo.Count - 1);
             Restore(s);
+            PaintUndo();
         }
 
         private void Redo()
@@ -549,6 +560,7 @@ namespace DepupOfficeDesktop.Forms
             _undo.Add(Snapshot());
             var s = _redo[^1]; _redo.RemoveAt(_redo.Count - 1);
             Restore(s);
+            PaintUndo();
         }
 
         private void MarkDirty() { _dirty = true; _recover?.Changed(); UpdateTitle(); }

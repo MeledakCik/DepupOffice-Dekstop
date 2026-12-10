@@ -81,7 +81,7 @@ namespace DepupOfficeDesktop.Forms
                     for (int j = 0; j < vals.Length && c0 + j < MaxColumns; j++)
                     {
                         EnsureCell(r0 + i, c0 + j);
-                        _matrix[r0 + i][c0 + j].ValStr = vals[j];
+                        _matrix[r0 + i][c0 + j].ValStr = CellInput(_matrix[r0 + i][c0 + j], vals[j]);
                     }
                 }
             });
@@ -90,8 +90,15 @@ namespace DepupOfficeDesktop.Forms
         /// <summary>Geser referensi sel relatif dalam rumus (A1 → B2 untuk dr=1, dc=1); referensi $ tetap.</summary>
         internal static string ShiftFormula(string raw, int dr, int dc) => FormulaRefs.Shift(raw, dr, dc);
 
-        /// <summary>Teks yang disunting (bilah rumus / sel): rumus asal Excel ditampilkan sebagai rumus, bukan nilai tersimpannya.</summary>
-        private static string EditText(SheetCell c) => c.KeptFormula is { } f ? "=" + f : c.ValStr;
+        /// <summary>
+        /// Teks yang disunting (bilah rumus / sel): rumus asal Excel ditampilkan sebagai rumus, bukan nilai tersimpannya; sel
+        /// bertanggal / berpersen seperti Excel ("10/12/2026", "15%").
+        /// </summary>
+        private string EditText(SheetCell c) => c.KeptFormula is { } f ? "=" + f : SheetFormat.EditText(c.ValStr, c.NumFmt, _currentCurrency);
+
+        /// <summary>Isi ketikan untuk sel: di sel bertanggal / berpersen "10/12/2026" dan "15%" disimpan sebagai angkanya.</summary>
+        private string CellInput(SheetCell cell, string typed) =>
+            SheetFormat.ParseInput(typed, cell.NumFmt, _currentCurrency) is double v ? SheetFormat.ValueText(v) : typed;
 
         /// <summary>Sel aktif berisi rumus asal Excel yang tidak dihitung editor ini: dijelaskan di bilah status.</summary>
         private string? KeptHint() =>
@@ -114,8 +121,12 @@ namespace DepupOfficeDesktop.Forms
                 count++;
                 if (CellNumber(r, k) is double d && !double.IsNaN(d) && !double.IsInfinity(d)) { nums++; sum += d; }
             }
+            // Rata-rata & Jumlah memakai format angka sel aktif bila berupa angka, mata uang, atau persen (seperti Excel)
+            string? fmt = _activeRow < _matrix.Count && _activeCol < _matrix[_activeRow].Count ? _matrix[_activeRow][_activeCol].NumFmt : null;
+            if (SheetFormat.KindOf(fmt) is not (SheetFormat.Kind.Number or SheetFormat.Kind.Currency or SheetFormat.Kind.Percent)) fmt = null;
+            string Show(double v) => fmt != null ? SheetFormat.Display(v, fmt) : v.ToString("#,0.##", _idCulture);
             _modeHint.Text = nums > 0
-                ? $"Rata-rata: {(sum / nums).ToString("#,0.##", _idCulture)}     Hitungan: {count}     Jumlah: {sum.ToString("#,0.##", _idCulture)}"
+                ? $"Rata-rata: {Show(sum / nums)}     Hitungan: {count}     Jumlah: {Show(sum)}"
                 : count > 0 ? $"Hitungan: {count}" : "Siap";
         }
 
@@ -163,7 +174,7 @@ namespace DepupOfficeDesktop.Forms
             HAlign.LEFT => DataGridViewContentAlignment.MiddleLeft,
             HAlign.CENTER => DataGridViewContentAlignment.MiddleCenter,
             HAlign.RIGHT => DataGridViewContentAlignment.MiddleRight,
-            _ => cell.ValStr.Length > 0 && CellResult(r, c) is double ? DataGridViewContentAlignment.MiddleRight : DataGridViewContentAlignment.MiddleLeft
+            _ => cell.ValStr.Length > 0 && cell.NumFmt != SheetFormat.Text && CellResult(r, c) is double ? DataGridViewContentAlignment.MiddleRight : DataGridViewContentAlignment.MiddleLeft
         };
 
         internal void FillSelection(Color color) =>
@@ -242,8 +253,13 @@ namespace DepupOfficeDesktop.Forms
             Edit(() =>
             {
                 EnsureCell(_activeRow, _activeCol);
-                _matrix[_activeRow][_activeCol].ValStr = $"=SUM({colName}2:{colName}{endRow})";
-                _matrix[_activeRow][_activeCol].IsBold = true;
+                var cell = _matrix[_activeRow][_activeCol];
+                cell.ValStr = $"=SUM({colName}2:{colName}{endRow})";
+                cell.IsBold = true;
+                // seperti Excel: jumlah memakai format angka kolomnya (mata uang, persen, ribuan)
+                if (cell.NumFmt == null && _matrix[_activeRow - 1].Count > _activeCol && _matrix[_activeRow - 1][_activeCol].NumFmt is { } above
+                    && SheetFormat.KindOf(above) is SheetFormat.Kind.Number or SheetFormat.Kind.Currency or SheetFormat.Kind.Percent)
+                    cell.NumFmt = above;
             });
         }
 

@@ -123,6 +123,26 @@ namespace DepupOfficeDesktop.Core
         }
 
         // Called off the WinForms thread by readers that need more than one page.
+        /// <summary>
+        /// Ukuran tiap halaman dalam DIP (1/96 inci), atau null bila PDF tidak bisa dibuka mesin Windows.
+        /// Jangan dipanggil dari utas UI (sama dengan render).
+        /// </summary>
+        public static SizeF[]? PageSizes(string path)
+        {
+            try
+            {
+                var (_, session) = OpenDocument(path, GetCachedPassword(path));
+                if (session == null) return null;
+                using (session)
+                {
+                    var sizes = new SizeF[session.Count];
+                    for (int i = 0; i < sizes.Length; i++) sizes[i] = session.PageSize(i);
+                    return sizes;
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
+        }
+
         internal static (PdfOpenStatus Status, DocumentSession? Session) OpenDocument(string path, string? password)
         {
             byte[] data;

@@ -171,9 +171,17 @@ namespace DepupOfficeDesktop.Core
         /// </summary>
         private sealed class StyleBook
         {
-            private readonly List<string> _fonts = new(), _fills = new(), _xfs = new();
-            private readonly Dictionary<string, int> _fontIdx = new(), _fillIdx = new(), _xfIdx = new();
+            private readonly List<string> _fonts = new(), _fills = new(), _borders = new(), _xfs = new(), _numFmts = new();
+            private readonly Dictionary<string, int> _fontIdx = new(), _fillIdx = new(), _borderIdx = new(), _xfIdx = new(), _numFmtIdx = new();
             private readonly Dictionary<SheetStyle, int> _styleIdx = new();
+
+            // kode bawaan yang tidak bergantung lokal ditulis dengan nomornya; lainnya (tanggal, mata uang) sebagai kode kustom
+            // agar tampil sama persis di Excel mana pun
+            private static readonly Dictionary<string, int> BuiltInIds = new()
+            {
+                ["0"] = 1, ["0.00"] = 2, ["#,##0"] = 3, ["#,##0.00"] = 4, ["0%"] = 9, ["0.00%"] = 10, ["0.00E+00"] = 11,
+                ["# ?/?"] = 12, ["# ??/??"] = 13, ["mm:ss"] = 45, ["[h]:mm:ss"] = 46, ["mmss.0"] = 47, ["##0.0E+0"] = 48, ["@"] = 49
+            };
 
             public StyleBook()
             {
@@ -181,6 +189,7 @@ namespace DepupOfficeDesktop.Core
                 Font("<b/><sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/>");
                 Fill("<patternFill patternType=\"none\"/>");
                 Fill("<patternFill patternType=\"gray125\"/>");
+                Border("<left/><right/><top/><bottom/><diagonal/>");
                 Xf("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>");
                 Xf("<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/>");
             }
@@ -192,7 +201,23 @@ namespace DepupOfficeDesktop.Core
             }
             private int Font(string x) => Get(_fonts, _fontIdx, x);
             private int Fill(string x) => Get(_fills, _fillIdx, x);
+            private int Border(string x) => Get(_borders, _borderIdx, x);
             private int Xf(string x) => Get(_xfs, _xfIdx, x);
+
+            /// <summary>numFmtId kode format (0 = Umum; kustom mulai 164).</summary>
+            private int NumFmtId(string? code)
+            {
+                if (string.IsNullOrWhiteSpace(code) || code.Equals("General", StringComparison.OrdinalIgnoreCase)) return 0;
+                if (BuiltInIds.TryGetValue(code, out int id)) return id;
+                return 164 + Get(_numFmts, _numFmtIdx, code);
+            }
+
+            private static string BorderXml(int b)
+            {
+                string Side(string tag, int side) => SheetBorder.XmlName(SheetBorder.Get(b, side)) is { } st
+                    ? $"<{tag} style=\"{st}\"><color indexed=\"64\"/></{tag}>" : $"<{tag}/>";
+                return Side("left", SheetBorder.LEFT) + Side("right", SheetBorder.RIGHT) + Side("top", SheetBorder.TOP) + Side("bottom", SheetBorder.BOTTOM) + "<diagonal/>";
+            }
 
             /// <summary>Indeks xf untuk gaya sel (0 = bawaan).</summary>
             public int Of(SheetStyle st)
@@ -209,17 +234,22 @@ namespace DepupOfficeDesktop.Core
                 int fillId = st.Fill != 0 ? Fill($"<patternFill patternType=\"solid\"><fgColor rgb=\"FF{st.Fill & 0xFFFFFF:X6}\"/><bgColor indexed=\"64\"/></patternFill>") : 0;
                 string? h = st.Align switch { HAlign.LEFT => "left", HAlign.CENTER => "center", HAlign.RIGHT => "right", _ => null };
                 string align = h != null ? $"<alignment horizontal=\"{h}\" vertical=\"center\"/>" : "";
-                int xf = Xf($"<xf numFmtId=\"0\" fontId=\"{fontId}\" fillId=\"{fillId}\" borderId=\"0\" xfId=\"0\"" +
-                    (fontId != 0 ? " applyFont=\"1\"" : "") + (fillId != 0 ? " applyFill=\"1\"" : "") +
-                    (align.Length > 0 ? $" applyAlignment=\"1\">{align}</xf>" : "/>"));
+                int numFmtId = NumFmtId(st.NumFmt);
+                int borderId = st.Border != 0 ? Border(BorderXml(st.Border)) : 0;
+                int xf = Xf($"<xf numFmtId=\"{numFmtId}\" fontId=\"{fontId}\" fillId=\"{fillId}\" borderId=\"{borderId}\" xfId=\"0\"" +
+                    (numFmtId != 0 ? " applyNumberFormat=\"1\"" : "") + (fontId != 0 ? " applyFont=\"1\"" : "") + (fillId != 0 ? " applyFill=\"1\"" : "") +
+                    (borderId != 0 ? " applyBorder=\"1\"" : "") + (align.Length > 0 ? $" applyAlignment=\"1\">{align}</xf>" : "/>"));
                 return _styleIdx[st] = xf;
             }
 
             public string Xml() => XML +
                 "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
+                (_numFmts.Count > 0
+                    ? $"<numFmts count=\"{_numFmts.Count}\">" + string.Concat(_numFmts.Select((x, i) => $"<numFmt numFmtId=\"{164 + i}\" formatCode=\"{Esc(x)}\"/>")) + "</numFmts>"
+                    : "") +
                 $"<fonts count=\"{_fonts.Count}\">" + string.Concat(_fonts.Select(x => $"<font>{x}</font>")) + "</fonts>" +
                 $"<fills count=\"{_fills.Count}\">" + string.Concat(_fills.Select(x => $"<fill>{x}</fill>")) + "</fills>" +
-                "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>" +
+                $"<borders count=\"{_borders.Count}\">" + string.Concat(_borders.Select(x => $"<border>{x}</border>")) + "</borders>" +
                 "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" +
                 $"<cellXfs count=\"{_xfs.Count}\">" + string.Concat(_xfs) + "</cellXfs>" +
                 "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
@@ -296,7 +326,10 @@ namespace DepupOfficeDesktop.Core
                         sb.Append("</c>");
                         continue;
                     }
-                    double? numeric = ParseNumber(raw);
+                    // sel bergaya Teks (@) tetap teks; bilangan bulat 16+ angka (NIK, nomor rekening) juga, karena Excel hanya
+                    // menyimpan 15 angka penting dan angka terakhirnya berubah jadi 0
+                    double? numeric = st.NumFmt == "@" ? null : ParseNumber(raw);
+                    if (numeric is double big && Math.Abs(big) >= 1e15 && raw.IndexOfAny(new[] { 'E', 'e' }) < 0) numeric = null;
                     if (numeric.HasValue)
                         sb.Append($"<c r=\"{cellRef}\"{style}><v>{TrimNumber(numeric.Value)}</v></c>");
                     else

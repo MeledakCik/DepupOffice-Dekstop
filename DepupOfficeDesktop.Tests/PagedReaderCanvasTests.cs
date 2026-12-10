@@ -25,6 +25,9 @@ public sealed class PagedReaderCanvasTests
                     return new Bitmap(42, 60);
                 }, new MemoryStream());
                 using var canvas = new PagedReaderCanvas(source, 1, 0) { Size = new Size(650, 440) };
+                // seperti di jendela Pembaca, kontrol sudah dibuat: pada 100% (ukuran asli) halaman bisa lebih lebar dari
+                // area baca, dan tanpa CreateControl WinForms mengabaikan posisi gulir begitu dua bilah gulir tampil
+                canvas.CreateControl();
                 int selected = 0;
                 canvas.PageChanged += index => selected = index;
                 using var frame = new Bitmap(canvas.Width, canvas.Height);

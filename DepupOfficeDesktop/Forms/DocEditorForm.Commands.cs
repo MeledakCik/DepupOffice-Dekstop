@@ -127,7 +127,7 @@ namespace DepupOfficeDesktop.Forms
 
         private void LockDocument()
         {
-            using var dlg = new Form { Text = "Kunci Dokumen", ClientSize = new Size(Theme.S(380), Theme.S(210)), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, BackColor = Theme.SURFACE };
+            using var dlg = new Form { Text = "Kunci dokumen", ClientSize = new Size(Theme.S(380), Theme.S(210)), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, BackColor = Theme.SURFACE };
             var info = new Label { Text = "Dokumen hanya bisa dibaca di Word / Depup Office. Untuk mengedit perlu password ini.", Location = new Point(Theme.S(16), Theme.S(12)), Size = new Size(Theme.S(350), Theme.S(40)), Font = Theme.FontBody(9.5f), ForeColor = Theme.MUTED };
             var p1 = new TextBox { UseSystemPasswordChar = true, PlaceholderText = "Password", Location = new Point(Theme.S(16), Theme.S(60)), Width = Theme.S(348) };
             var p2 = new TextBox { UseSystemPasswordChar = true, PlaceholderText = "Ulangi password", Location = new Point(Theme.S(16), Theme.S(98)), Width = Theme.S(348) };
@@ -158,7 +158,7 @@ namespace DepupOfficeDesktop.Forms
             var cs = new CheckBox { Text = "Huruf besar/kecil sama persis", Location = new Point(Theme.S(14), Theme.S(90)), AutoSize = true, Font = Theme.FontBody(9.5f) };
             var info = new Label { Location = new Point(Theme.S(240), Theme.S(92)), AutoSize = true, ForeColor = Theme.MUTED, Font = Theme.FontBody(9f) };
             Button B(string t, int x, bool primary) { var b = Theme.CreateButton(t, primary, Theme.ACCENT, Theme.S(34), Theme.S(124)); b.Location = new Point(Theme.S(x), Theme.S(138)); if (!primary) b.BackColor = Theme.SOFT; return b; }
-            var next = B("Berikutnya", 14, true); var rep = B("Ganti", 148, false); var all = B("Ganti Semua", 282, false);
+            var next = B("Berikutnya", 14, true); var rep = B("Ganti", 148, false); var all = B("Ganti semua", 282, false);
             StringComparison Cmp() => cs.Checked ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
             next.Click += (s, e) => info.Text = FindNext(q.Text, Cmp()) ? "" : "Tidak ditemukan";
             rep.Click += (s, e) =>
@@ -171,7 +171,7 @@ namespace DepupOfficeDesktop.Forms
             q.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; next.PerformClick(); } };
             f.Controls.AddRange(new Control[] { q, r, cs, info, next, rep, all });
             f.AcceptButton = next;
-            if (_current?.SelectionLength > 0 && !_current.SelectedText.Contains('\n')) q.Text = _current.SelectedText;
+            if (_current?.SelectionLength > 0 && _current.SelectedText.IndexOfAny(new[] { '\n', '\v', '\r' }) < 0) q.Text = _current.SelectedText;
             _findForm = f;
             f.Show(this);
             (replace ? r : q).Focus();
@@ -294,7 +294,7 @@ namespace DepupOfficeDesktop.Forms
 
         private void InsertSignature()
         {
-            using var sig = Ui.PickStamp(this, "Sisipkan Tanda Tangan / Stempel");
+            using var sig = Ui.PickStamp(this, "Sisipkan tanda tangan / stempel");
             if (sig == null) return;
             using var ms = new MemoryStream();
             sig.Save(ms, System.Drawing.Imaging.ImageFormat.Png);

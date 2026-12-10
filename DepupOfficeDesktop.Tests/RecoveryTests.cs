@@ -174,7 +174,7 @@ public sealed class RecoveryTests : IDisposable
 
         var saved = DocxDocument.Open(first)!;
         var texts = saved.AllParas().Select(p => p.Text).ToList();
-        Assert.Single(texts, t => t.Contains("Perihal: Lamaran Pekerjaan"));
+        Assert.Single(texts, t => t.Contains("Lamaran Pekerjaan"));       // sel nilai "Perihal", tidak tergandakan
         Assert.DoesNotContain(texts, t => t.Contains("001/LAMARAN"));
     });
 

@@ -49,6 +49,7 @@ namespace DepupOfficeDesktop.Forms
                 var re = DocxDocument.Open(path) ?? throw new IOException("Berkas tersimpan tidak dapat dibuka kembali.");
                 _doc = re; _savePath = path; _displayName = Path.GetFileName(path);
                 _dirty = false; _undo.Clear(); _redo.Clear(); _typingSnapshotTaken = false;
+                PaintUndo();
                 _recover?.Saved();
                 if (_recoveredNotice != null) _recoveredNotice.Visible = false;
                 AppStorage.AddRecent(path);

@@ -77,6 +77,9 @@ namespace DepupOfficeDesktop.Forms
         private readonly ToolTip _tips = new() { ShowAlways = true };
         private bool _officeReady;
         private float _imageAspect;
+        /// <summary>Lebar gambar pada zoom 100%: ukuran aslinya (piksel logis), sama artinya dengan 100% untuk halaman.</summary>
+        private float _imageTrueWidth;
+        private bool _imageFitted;
 
         private static int S(int px) => Theme.S(px);
 
@@ -96,7 +99,7 @@ namespace DepupOfficeDesktop.Forms
             _zoom = Math.Clamp(AppStorage.Config.PdfDefaultZoom, 0.5f, 2.5f);
             _marked = AppStorage.IsBookmarked(_filePath);
 
-            Text = $"{_fileName} — Reader — {Theme.AppName}";
+            Text = $"{_fileName} — Pembaca — {Theme.AppName}";
             Size = new Size(1040, 780);
             MinimumSize = new Size(780, 560);
             StartPosition = FormStartPosition.CenterParent;
@@ -559,7 +562,8 @@ namespace DepupOfficeDesktop.Forms
         {
             _zoom = Math.Clamp(z, 0.25f, 4f);
             if (WebStageActive) { UpdateZoomLabels(); _office!.Zoom = _zoom; return; }   // Word/Excel: zoom halus tanpa membangun ulang
-            _zoom = Math.Clamp(_zoom, _isPdf || _isPptx || _mime.StartsWith("image/") ? 0.25f : 0.5f, _isPdf || _isPptx ? 3f : 2.5f);
+            bool image = _mime.StartsWith("image/");
+            _zoom = Math.Clamp(_zoom, image ? 0.05f : _isPdf || _isPptx ? 0.25f : 0.5f, _isPdf || _isPptx ? 3f : image ? 4f : 2.5f);
             UpdateZoomLabels();
             RenderStage();
         }
@@ -601,15 +605,31 @@ namespace DepupOfficeDesktop.Forms
                 if (!IsDisposed) UpdateZoomLabels();
                 return;
             }
-            if (_mime.StartsWith("image/") && _imageAspect > 0)
+            if (_mime.StartsWith("image/") && _imageAspect > 0) SetZoom(ImageFitZoom(page));
+        }
+
+        /// <summary>Zoom agar gambar selebar (atau seutuhnya terlihat di) area baca.</summary>
+        private float ImageFitZoom(bool page)
+        {
+            int scroll = SystemInformation.VerticalScrollBarWidth;
+            float availW = _stagePanel.ClientSize.Width - _stagePanel.Padding.Horizontal - scroll;
+            float availH = _stagePanel.ClientSize.Height - _stagePanel.Padding.Vertical;
+            float unit = Math.Max(1f, _imageTrueWidth);
+            float zoom = availW / unit;
+            if (page) zoom = Math.Min(zoom, availH / (unit * _imageAspect));
+            return Math.Max(0.05f, zoom);
+        }
+
+        /// <summary>Ukuran piksel asli berkas gambar (hanya membaca kepala berkas); null bila tidak terbaca.</summary>
+        private static Size? ImagePixelSize(string path)
+        {
+            try
             {
-                int scroll = SystemInformation.VerticalScrollBarWidth;
-                float availW = _stagePanel.ClientSize.Width - _stagePanel.Padding.Horizontal - scroll;
-                float availH = _stagePanel.ClientSize.Height - _stagePanel.Padding.Vertical;
-                float zoom = availW / S(760);
-                if (page) zoom = Math.Min(zoom, availH / (S(760) * _imageAspect));
-                SetZoom(zoom);
+                using var fs = File.OpenRead(path);
+                using var img = Image.FromStream(fs, false, false);
+                return img.Size;
             }
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or OutOfMemoryException) { return null; }
         }
 
         // ---------- Word/Excel lewat WebView2 (tata letak halaman, tabel, gambar seperti Android) ----------
@@ -796,6 +816,9 @@ namespace DepupOfficeDesktop.Forms
                 _pagedCanvas = new PagedReaderCanvas(document, _zoom, _paperTheme) { Dock = DockStyle.Fill };
                 _pagedCanvas.PageChanged += page => { _curPage = page; UpdatePageIndicator(); };
                 _stagePanel.Controls.Add(_pagedCanvas);
+                // 100% = ukuran asli halaman; halaman yang lebih lebar dari jendela dibuka pas lebar, tanpa gulir mendatar
+                _stagePanel.PerformLayout();
+                if (_pagedCanvas.FitWidthZoom() is var fit && fit < _zoom) SetZoom(fit);
                 foreach (var button in _pageActions) button.Enabled = true;
                 UpdatePageIndicator();
                 DocumentReady?.Invoke();
@@ -867,10 +890,24 @@ namespace DepupOfficeDesktop.Forms
             else if (_mime.StartsWith("image/"))
             {
                 var raw = PdfEngine.Decode(_filePath, 2200);
+                if (_imageTrueWidth <= 0)
+                {
+                    // 100% = ukuran asli gambar (bukan hasil kecilkan Decode); sisi terpanjang dipakai agar rotasi EXIF tidak mengacaukannya
+                    var natural = ImagePixelSize(_filePath) ?? raw.Size;
+                    float k = Math.Max(natural.Width, natural.Height) / (float)Math.Max(1, Math.Max(raw.Width, raw.Height));
+                    _imageTrueWidth = raw.Width * (k > 0 ? k : 1f) * DeviceDpi / 96f;
+                }
                 var themed = ApplyThemeToPage(raw);
                 if (!ReferenceEquals(themed, raw)) raw.Dispose();   // tema Siang: raw dipakai langsung & dibuang oleh ClearStage
-                int w = (int)(S(760) * _zoom);
                 _imageAspect = (float)themed.Height / Math.Max(1, themed.Width);
+                if (!_imageFitted && _stagePanel.ClientSize.Width > 100 && _stagePanel.ClientSize.Height > 100)
+                {
+                    // gambar yang lebih besar dari jendela dibuka utuh terlihat; yang kecil tampil seukuran aslinya (zoom awal)
+                    _imageFitted = true;
+                    float fit = ImageFitZoom(page: true);
+                    if (fit < _zoom) { _zoom = fit; UpdateZoomLabels(); }
+                }
+                int w = (int)(_imageTrueWidth * _zoom);
                 int h = (int)(_imageAspect * w);
                 var pb = new PictureBox
                 {
@@ -1169,7 +1206,7 @@ namespace DepupOfficeDesktop.Forms
 
             var lblPos = new Label { Text = "Posisi TTD:", Font = Theme.FontLabel(9.5f), Location = new Point(20, 228), AutoSize = true };
             var cmbPos = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(110, 224), Width = 140 };
-            cmbPos.Items.AddRange(new object[] { "Kiri Bawah", "Tengah Bawah", "Kanan Bawah" });
+            cmbPos.Items.AddRange(new object[] { "Kiri bawah", "Tengah bawah", "Kanan bawah" });
             cmbPos.SelectedIndex = 2;
 
             var btnClear = Theme.CreateButton("Bersihkan", false, Theme.TEXT, 36, 110);
@@ -1200,7 +1237,7 @@ namespace DepupOfficeDesktop.Forms
             btnLib.Location = new Point(300, 220);
             btnLib.Click += (s, e) =>
             {
-                using var sig = Ui.PickStamp(dlg, "Pilih Tanda Tangan / Stempel");
+                using var sig = Ui.PickStamp(dlg, "Pilih tanda tangan / stempel");
                 if (sig == null) return;
                 string outPdf = AppStorage.NamedOut("TTD_" + AppStorage.BaseName(_fileName), "pdf");
                 int page = _curPage + 1, position = cmbPos.SelectedIndex;

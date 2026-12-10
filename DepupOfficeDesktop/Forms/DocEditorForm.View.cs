@@ -361,11 +361,20 @@ namespace DepupOfficeDesktop.Forms
         }
 
         /// <summary>Lebar teks sel yang mulai di kolom <paramref name="col"/> selebar <paramref name="span"/> kolom.</summary>
-        internal static int CellTextWidth(int[] colX, int col, int span)
+        internal int CellTextWidth(int[] colX, int col, int span)
         {
             int x0 = colX[Math.Min(col, colX.Length - 1)], x1 = colX[Math.Min(col + span, colX.Length - 1)];
-            return Math.Max(20, x1 - x0 - TableHost.PAD * 2);
+            return Math.Max(20, x1 - x0 - CellPadX * 2);
         }
+
+        /// <summary>
+        /// Jarak isi sel dari tepi kiri/kanan: 108 twip seperti tabel Word (tblCellMar bawaan) dan ikut zoom, jadi baris di sel
+        /// terpenggal di tempat yang sama dengan Word dan hasil cetak pada zoom berapa pun.
+        /// </summary>
+        internal int CellPadX => Math.Max(2, Px(108));
+
+        /// <summary>Jarak isi sel dari tepi atas/bawah: 0 seperti Word (ruang di atas huruf sudah ada di tinggi barisnya).</summary>
+        internal const int CellPadY = 0;
 
         private int EstimateCell(ECell cell, int width, int from, int to)
         {
@@ -380,7 +389,7 @@ namespace DepupOfficeDesktop.Forms
             foreach (var cell in t.Rows[r].Cells)
             {
                 int span = Math.Max(1, cell.Span);
-                if (!cell.VCont) h = Math.Max(h, EstimateCell(cell, CellTextWidth(colX, col, span), 0, cell.Paras.Count) + TableHost.PAD * 2);
+                if (!cell.VCont) h = Math.Max(h, EstimateCell(cell, CellTextWidth(colX, col, span), 0, cell.Paras.Count) + CellPadY * 2);
                 col += span;
             }
             return h;
@@ -404,7 +413,7 @@ namespace DepupOfficeDesktop.Forms
                     if (!cell.VCont && tp.Range(ci, cell, out int from, out int to)) h = Math.Max(h, EstimateCell(cell, CellTextWidth(colX, col, span), from, to));
                     col += span;
                 }
-                h += (tp.Slice == 0 ? TableHost.PAD : 0) + (tp.Slice == tp.Slices - 1 ? TableHost.PAD : 0);
+                h += (tp.Slice == 0 ? CellPadY : 0) + (tp.Slice == tp.Slices - 1 ? CellPadY : 0);
             }
             return Math.Max(1, h + (tp.Last ? 1 + 4 : 0) + (tp.First ? 2 : 0));
         }

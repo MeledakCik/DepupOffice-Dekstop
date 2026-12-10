@@ -45,14 +45,14 @@ namespace DepupOfficeDesktop.Forms
                 for (int c = 0; c < Math.Min(_numCols, _matrix[r].Count); c++)
                 {
                     var cell = _matrix[r][c];
-                    h.Add(cell.ValStr); h.Add(cell.FontStyle); h.Add(cell.Align); h.Add(cell.BgColor.ToArgb());
+                    h.Add(cell.ValStr); h.Add(cell.FontStyle); h.Add(cell.Align); h.Add(cell.BgColor.ToArgb()); h.Add(cell.NumFmt); h.Add(cell.Border);
                 }
             foreach (var m in _merges) h.Add(m);
             foreach (var kv in _colW.OrderBy(k => k.Key)) { h.Add(kv.Key); h.Add(kv.Value); }
             return h.ToHashCode();
         }
 
-        /// <summary>Isi lembar untuk Mode Dokumen/cetak: nilai tampilan, tebal, angka rata kanan, latar versi cetak.</summary>
+        /// <summary>Isi lembar untuk Mode Dokumen/cetak: nilai tampilan, tebal, angka rata kanan, latar versi cetak, garis tepi.</summary>
         private SheetLayout.Grid PrintGrid(string name)
         {
             var rows = new List<IReadOnlyList<SheetLayout.Cell>>(_matrix.Count);
@@ -63,11 +63,12 @@ namespace DepupOfficeDesktop.Forms
                 {
                     var cell = c < _matrix[r].Count ? _matrix[r][c] : null;
                     if (cell == null) { row.Add(new SheetLayout.Cell("")); continue; }
-                    bool num = cell.ValStr.Length > 0 && CellResult(r, c) is double;
+                    bool num = cell.ValStr.Length > 0 && cell.NumFmt != SheetFormat.Text && CellResult(r, c) is double;
                     var mg = MergeAt(r, c);
                     var fill = SheetLayout.PrintFill(mg is { } m0 && m0.Top < _matrix.Count && m0.Left < _matrix[m0.Top].Count ? _matrix[m0.Top][m0.Left].BgColor : cell.BgColor);
                     var src = mg is { } m1 && m1.Top < _matrix.Count && m1.Left < _matrix[m1.Top].Count ? _matrix[m1.Top][m1.Left] : cell;
-                    row.Add(new SheetLayout.Cell(DisplayValue(r, c), cell.IsBold, num, fill, src.Align, cell.IsItalic, cell.IsUnderline, cell.IsStrike));
+                    row.Add(new SheetLayout.Cell(DisplayValue(r, c), cell.IsBold, num, fill, src.Align, cell.IsItalic, cell.IsUnderline, cell.IsStrike,
+                        cell.Border, FormatInk(r, c) ?? default));
                 }
                 rows.Add(row);
             }
@@ -199,8 +200,12 @@ namespace DepupOfficeDesktop.Forms
                 return;
             }
             if (MergeAt(e.RowIndex, e.ColumnIndex) is { } merge) { PaintMergedPart(e, merge, cur); return; }
-            if (cur == null || cur.RowIndex != e.RowIndex || cur.ColumnIndex != e.ColumnIndex) return;
+            bool isCur = cur != null && cur.RowIndex == e.RowIndex && cur.ColumnIndex == e.ColumnIndex;
+            var edges = EdgesOf(e.RowIndex, e.ColumnIndex, null);
+            if (!isCur && !HasEdges(edges)) return;   // sel biasa tanpa garis tepi: digambar DataGridView
             e.Paint(e.CellBounds, DataGridViewPaintParts.All & ~DataGridViewPaintParts.Focus);
+            if (HasEdges(edges)) PaintEdges(g, e.CellBounds, edges);
+            if (!isCur) { e.Handled = true; return; }
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             var box = new Rectangle(e.CellBounds.X, e.CellBounds.Y, e.CellBounds.Width - 2, e.CellBounds.Height - 2);
             using (var gp = Theme.RoundedRect(box, Theme.S(3)))

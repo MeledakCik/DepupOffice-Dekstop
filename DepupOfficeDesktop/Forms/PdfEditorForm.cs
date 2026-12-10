@@ -122,7 +122,7 @@ namespace DepupOfficeDesktop.Forms
             // salinan otomatis butuh salinan sumber; PDF di atas 400 MB tidak dibaca ke memori, jadi tidak ikut dipulihkan
             if (_pristine != null || !string.Equals(Path.GetExtension(_src), ".pdf", StringComparison.OrdinalIgnoreCase))
                 _recover = new AutoRecover(this, "pdf", () => _dirty, WriteRecovery, DescribeRecovery, recovered);
-            Shown += (s, e) => { FitWidth(); GoTo(0); if (annotate) SetTool(EditTool.Pen); };
+            Shown += (s, e) => { FitWidth(atMostTrueSize: true); GoTo(0); if (annotate) SetTool(EditTool.Pen); };
         }
 
         // ---------- salinan otomatis & pemulihan ----------
@@ -207,16 +207,23 @@ namespace DepupOfficeDesktop.Forms
                             "Editor PDF", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                         return;
                     int maxDim = count > 40 ? 1600 : 2000;
-                    var (loaded, pages) = Ui.Busy(owner, "Menyiapkan halaman editor PDF…", _ =>
-                        PdfEngine.RenderAllPages(_src, PdfEngine.BudgetDim(_src, maxDim, 480, 512L << 20)));
+                    var (loaded, result) = Ui.Busy(owner, "Menyiapkan halaman editor PDF…", _ =>
+                        (Pages: PdfEngine.RenderAllPages(_src, PdfEngine.BudgetDim(_src, maxDim, 480, 512L << 20)), Sizes: PdfRenderer.PageSizes(_src)));
                     if (!loaded) return;
-                    _pages.AddRange(pages!);
+                    _pages.AddRange(result.Pages);
+                    // ukuran asli halaman (pt) untuk zoom 100% dan ukuran huruf; jalur cadangan tanpa ukuran: perkiraan dari bitmap
+                    if (result.Sizes is { } dip && dip.Length == _pages.Count) _pagePt.AddRange(dip.Select(s => new SizeF(s.Width * 0.75f, s.Height * 0.75f)));
                     try { if (new FileInfo(_src).Length <= 400L << 20) _pristine = File.ReadAllBytes(_src); }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _pristine = null; }
                 }
                 else
                 {
                     _pages.Add(PdfEngine.Decode(_src, 2000));
+                }
+                if (_pagePt.Count != _pages.Count)
+                {
+                    _pagePt.Clear();
+                    foreach (var pg in _pages) { var (w, h) = PageSizePt(pg); _pagePt.Add(new SizeF(w, h)); }
                 }
                 if (_pages.Count == 0)
                     Msg.Show(owner, "Tidak ada halaman yang bisa dimuat dari berkas ini.", "Editor PDF", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -245,21 +252,43 @@ namespace DepupOfficeDesktop.Forms
             UpdateStatus();
         }
 
-        private void FitWidth()
+        // ---- zoom: 1 = ukuran asli halaman di layar (sama dengan 100% di editor Word dan Pembaca), bukan ukuran bitmap render
+        private float _zoom = 1f;
+        private const float MinZoom = 0.25f, MaxZoom = 4f;
+        /// <summary>Ukuran asli tiap halaman dalam poin: ukuran halaman PDF, atau ukuran gambar saat disimpan sebagai PDF.</summary>
+        private readonly List<SizeF> _pagePt = new();
+
+        /// <summary>Piksel layar per piksel bitmap halaman <paramref name="i"/> pada zoom 100%.</summary>
+        private float TrueScale(int i)
+        {
+            if (i < 0 || i >= _pages.Count) return 1f;
+            float widthPt = i < _pagePt.Count ? _pagePt[i].Width : PageSizePt(_pages[i]).W;
+            return widthPt / 72f * DeviceDpi / Math.Max(1, _pages[i].Width);
+        }
+
+        /// <summary>Pas lebar area kerja. <paramref name="atMostTrueSize"/>: tidak melebihi 100% (saat dokumen dibuka).</summary>
+        private void FitWidth(bool atMostTrueSize)
         {
             if (_pages.Count == 0) return;
-            var pg = _pages[Math.Max(0, _cur)];
+            int idx = Math.Max(0, _cur);
+            var pg = _pages[idx];
             // halaman lebih tinggi dari layar: sisakan tempat bilah gulir tegak agar tidak muncul bilah gulir mendatar
             int avail = _host.ClientSize.Width - S(40);
             if (!_host.VerticalScroll.Visible) avail -= SystemInformation.VerticalScrollBarWidth;
-            float z = avail / (float)pg.Width;
-            _canvas.Zoom = Math.Clamp(z, 0.2f, 3f);
+            float z = avail / (pg.Width * TrueScale(idx));
+            _zoom = Math.Clamp(atMostTrueSize ? Math.Min(1f, z) : z, MinZoom, MaxZoom);
             if (_cur >= 0) ApplyZoom();
         }
 
         private void ZoomBy(float f)
         {
-            _canvas.Zoom = Math.Clamp(_canvas.Zoom * f, 0.2f, 4f);
+            _zoom = Math.Clamp(_zoom * f, MinZoom, MaxZoom);
+            ApplyZoom();
+        }
+
+        private void ZoomTrueSize()
+        {
+            _zoom = 1f;
             ApplyZoom();
         }
 
@@ -267,6 +296,7 @@ namespace DepupOfficeDesktop.Forms
         {
             if (_canvas.Page == null) return;
             _canvas.EndEdit(true);
+            _canvas.Zoom = _zoom * TrueScale(_cur);
             _canvas.Size = new Size((int)(_canvas.Page.Width * _canvas.Zoom), (int)(_canvas.Page.Height * _canvas.Zoom));
             _host.AutoScrollMinSize = new Size(_canvas.Width + S(24), _canvas.Height + S(24));
             CenterCanvas();
@@ -292,7 +322,7 @@ namespace DepupOfficeDesktop.Forms
 
         private void UpdateStatus()
         {
-            _zoomLabel.Text = $"{(int)Math.Round(_canvas.Zoom * 100)}%";
+            _zoomLabel.Text = $"{(int)Math.Round(_zoom * 100)}%";
             _status.Text = SaveHint();
             UpdateDocState();
         }
@@ -303,7 +333,7 @@ namespace DepupOfficeDesktop.Forms
             EditTool.Text => "Klik di halaman lalu ketik. Klik dua kali teks untuk menyuntingnya lagi.",
             EditTool.Highlight => "Seret di atas teks untuk menyorot.",
             EditTool.Pen => "Tahan dan seret untuk mencoret. Warna pena ada di kanan baris alat.",
-            EditTool.Whiteout => "Seret untuk menutup bagian rahasia. Isi di bawahnya dihapus permanen saat disimpan.",
+            EditTool.Whiteout => "Seret kotak di atas bagian rahasia. Isi di bawahnya dihapus permanen saat disimpan.",
             EditTool.Box => "Seret untuk menggambar kotak.",
             _ => !_dirty ? "Pilih alat di atas. Klik objek untuk memilih, seret untuk memindahkan, Delete untuk menghapus."
                 : _savePath != null ? $"Ctrl+S menyimpan ke {Path.GetFileName(_savePath)} · Ctrl+Shift+S menyimpan sebagai berkas baru."
@@ -327,11 +357,13 @@ namespace DepupOfficeDesktop.Forms
             _canvas.Cursor = t == EditTool.Select ? Cursors.Default : (t == EditTool.Text || t == EditTool.EditText ? Cursors.IBeam : Cursors.Cross);
         }
 
+        /// <summary>Piksel bitmap per poin halaman ini (ukuran huruf teks baru dalam pt, seperti hasil simpan).</summary>
         private float PxPerPt()
         {
-            var pg = _pages[Math.Max(0, _cur)];
-            float widthPt = pg.Width >= pg.Height ? 842f : 595f;
-            return pg.Width / widthPt;
+            int i = Math.Max(0, _cur);
+            var pg = _pages[i];
+            float widthPt = i < _pagePt.Count ? _pagePt[i].Width : PageSizePt(pg).W;
+            return pg.Width / Math.Max(1f, widthPt);
         }
 
         private TextObj NewTextFromControls(RectangleF bounds, string text)
@@ -581,7 +613,7 @@ namespace DepupOfficeDesktop.Forms
             }
             catch (Exception ex)
             {
-                Msg.Show(this, "Gambar tidak bisa dibuka: " + ex.Message, "Sisipkan Gambar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Msg.Show(this, "Gambar tidak bisa dibuka: " + ex.Message, "Sisipkan gambar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -695,7 +727,7 @@ namespace DepupOfficeDesktop.Forms
             else if (e.Control && e.KeyCode == Keys.S) { _ = SaveAsync(); e.Handled = true; }
             else if (e.Control && e.KeyCode is Keys.Oemplus or Keys.Add) { ZoomBy(1.15f); e.Handled = true; }
             else if (e.Control && e.KeyCode is Keys.OemMinus or Keys.Subtract) { ZoomBy(1f / 1.15f); e.Handled = true; }
-            else if (e.Control && e.KeyCode is Keys.D0 or Keys.NumPad0) { _canvas.Zoom = 1f; ApplyZoom(); e.Handled = true; }
+            else if (e.Control && e.KeyCode is Keys.D0 or Keys.NumPad0) { ZoomTrueSize(); e.Handled = true; }
             else if (e.KeyCode == Keys.Delete && ActiveControl is not ComboBox && ActiveControl is not NumericUpDown)
             {
                 _canvas.DeleteSelected();
