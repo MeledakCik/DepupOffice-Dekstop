@@ -285,6 +285,45 @@ namespace DepupOfficeDesktop.Controls
             catch { return Zoom; }
         }
 
+        // Cari (Ctrl+F di Pembaca): semua temuan ditandai <mark>, temuan aktif digulir ke tengah. Pencocokan lewat RegExp
+        // pada teks asli tiap simpul (indeks tetap benar, tidak bergeser oleh toLowerCase), tanpa membedakan huruf besar/kecil.
+        private const string FindScript =
+            "(function(q,step){var st=window.__dpFind||(window.__dpFind={q:'',marks:[],i:-1});" +
+            "if(!document.getElementById('__dp_find')){var s=document.createElement('style');s.id='__dp_find';" +
+            "s.textContent='mark.__dpf{background:#ffe27a;color:inherit;border-radius:2px}mark.__dpf.__dpcur{background:#ff9f43}';document.head.appendChild(s);}" +
+            "if(st.q!==q){st.marks.forEach(function(m){var p=m.parentNode;if(p){p.replaceChild(document.createTextNode(m.textContent),m);p.normalize();}});" +
+            "st.marks=[];st.i=-1;st.q=q;if(q){var root=document.getElementById('pages')||document.body;" +
+            "var re=new RegExp(q.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&'),'gi');" +
+            "var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),nodes=[],n;" +
+            "while((n=w.nextNode())){var pn=n.parentNode&&n.parentNode.nodeName;if(pn!=='SCRIPT'&&pn!=='STYLE'&&n.nodeValue)nodes.push(n);}" +
+            "nodes.forEach(function(node){var t=node.nodeValue,m,last=0,f=null;re.lastIndex=0;" +
+            "while((m=re.exec(t))){if(!m[0].length){re.lastIndex++;continue;}f=f||document.createDocumentFragment();" +
+            "f.appendChild(document.createTextNode(t.slice(last,m.index)));var k=document.createElement('mark');k.className='__dpf';" +
+            "k.textContent=m[0];f.appendChild(k);st.marks.push(k);last=m.index+m[0].length;}" +
+            "if(f){f.appendChild(document.createTextNode(t.slice(last)));node.parentNode.replaceChild(f,node);}});}}" +
+            "var total=st.marks.length;if(!total||!step)return st.i<0?'0/'+total:(st.i+1)+'/'+total;" +
+            "if(st.i>=0&&st.marks[st.i])st.marks[st.i].classList.remove('__dpcur');" +
+            "st.i=st.i<0?(step>0?0:total-1):(st.i+step+total)%total;var c=st.marks[st.i];c.classList.add('__dpcur');" +
+            "c.scrollIntoView({block:'center',inline:'nearest'});return (st.i+1)+'/'+total;})";
+
+        /// <summary>
+        /// Cari teks di dokumen: <paramref name="step"/> +1 / −1 pindah ke temuan berikutnya / sebelumnya, 0 hanya menandai.
+        /// Kata kosong menghapus semua tanda. Mengembalikan (temuan aktif mulai 1, jumlah temuan).
+        /// </summary>
+        public async Task<(int Current, int Total)> FindAsync(string query, int step)
+        {
+            var core = _wv.CoreWebView2;
+            if (core == null) return (0, 0);
+            try
+            {
+                string q = System.Text.Json.JsonSerializer.Serialize(query);
+                var json = await core.ExecuteScriptAsync(FindScript + "(" + q + "," + Math.Sign(step) + ")");
+                var parts = (System.Text.Json.JsonSerializer.Deserialize<string>(json) ?? "0/0").Split('/');
+                return parts.Length == 2 && int.TryParse(parts[0], out int cur) && int.TryParse(parts[1], out int total) ? (cur, total) : (0, 0);
+            }
+            catch { return (0, 0); }
+        }
+
         public async void ScrollToPage(int index)
         {
             if (_wv.CoreWebView2 == null) return;

@@ -211,6 +211,8 @@ namespace DepupOfficeDesktop.Forms
             if (keyData == (Keys.Control | Keys.S)) { Save(); return true; }
             if (keyData == (Keys.Control | Keys.Shift | Keys.S)) { SaveAs(); return true; }
             if (keyData == (Keys.Control | Keys.P)) { PrintSheet(); return true; }
+            if (keyData == (Keys.Control | Keys.F)) { ShowFindReplace(false); return true; }
+            if (keyData == (Keys.Control | Keys.H)) { ShowFindReplace(true); return true; }
             if (keyData == (Keys.Control | Keys.PageDown)) { StepSheet(+1); return true; }
             if (keyData == (Keys.Control | Keys.PageUp)) { StepSheet(-1); return true; }
             if (keyData == (Keys.Shift | Keys.F11)) { AddSheet(); return true; }

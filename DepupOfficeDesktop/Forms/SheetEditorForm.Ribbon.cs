@@ -109,6 +109,7 @@ namespace DepupOfficeDesktop.Forms
                     if (AppStorage.Config.SheetAutoSum) edit.Large(Tool("sum", "Jumlah\notomatis", "Jumlah otomatis: SUM angka di atas sel aktif", AutoSumActive, OfficeButtonKind.Large));
                     edit.Large(Tool("sort_asc", "Urutkan &\nsaring", "Urutkan A ke Z / Z ke A, atau saring baris tabel", ShowSortFilterMenu, OfficeButtonKind.Large, menu: true));
                     edit.Large(Tool("trash", "Bersihkan", "Hapus isi sel terpilih (Delete)", ClearContentsSelection, OfficeButtonKind.Large));
+                    edit.Large(Tool("find", "Cari &\nganti", "Cari (Ctrl+F) atau ganti (Ctrl+H) isi sel", ShowFindMenu, OfficeButtonKind.Large, menu: true));
                     break;
                 case 1:   // Sisipkan
                     page.Group("Baris & kolom")

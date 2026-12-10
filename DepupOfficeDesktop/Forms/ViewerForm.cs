@@ -41,7 +41,7 @@ namespace DepupOfficeDesktop.Forms
     /// nomor halaman yang bisa diketik, zoom (pas lebar / pas halaman), 4 warna kertas (Siang, Malam, Sepia, Hijau lembut),
     /// penanda, bacakan, cetak, tanda tangan PDF, dan tombol Edit di tempat yang sama untuk semua jenis berkas.
     /// </summary>
-    public class ViewerForm : Form
+    public partial class ViewerForm : Form
     {
         internal event Action? DocumentReady;
         private readonly ViewerOptions _opt;
@@ -177,7 +177,7 @@ namespace DepupOfficeDesktop.Forms
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) _readerLifetime.Dispose();
+            if (disposing) { _readerLifetime.Dispose(); _findDelay.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -266,8 +266,10 @@ namespace DepupOfficeDesktop.Forms
             _fitPageItem.Shown = paged || image;
 
             // Alat baca
+            var findItem = _bar.Add(Tool("search", "Cari (Ctrl+F)", ShowFindBar), 57, separatorBefore: true, menuText: "Cari…", menuIcon: "search", menuAction: ShowFindBar);
+            findItem.Shown = FindSupported;
             _btnTheme = Tool("palette", "", () => ShowThemeMenu(_btnTheme));
-            _themeItem = _bar.Add(_btnTheme, 55, separatorBefore: true);
+            _themeItem = _bar.Add(_btnTheme, 55, separatorBefore: !FindSupported);
             UpdateThemeButton();
             _btnBookmark = Tool("bookmark_off", "", ToggleBookmark);
             _bookmarkItem = _bar.Add(_btnBookmark, 40, menuText: "", menuIcon: "bookmark", menuAction: ToggleBookmark);
@@ -545,10 +547,18 @@ namespace DepupOfficeDesktop.Forms
                 case Keys.Control | Keys.G:
                     if (_pageItem.OnBar && PageCount > 0) { _pageBox.Focus(); _pageBox.SelectAll(); return true; }
                     break;
+                case Keys.Control | Keys.F:
+                    if (FindSupported) { ShowFindBar(); return true; }
+                    break;
+                case Keys.F3:
+                case Keys.Shift | Keys.F3:
+                    if (FindBarVisible) { FindStep(keyData.HasFlag(Keys.Shift) ? -1 : +1); return true; }
+                    break;
                 case Keys.F5:
                     if (_showItem.Shown && _showItem.Control.Enabled) { StartSlideshow(); return true; }
                     break;
                 case Keys.Escape:
+                    if (FindBarVisible) { HideFindBar(); return true; }   // Esc pertama menutup pencarian, bukan Pembaca
                     if (_pageBox.Focused) { _pagedCanvas?.Focus(); return true; }
                     break;
             }
