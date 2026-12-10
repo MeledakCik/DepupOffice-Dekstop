@@ -138,34 +138,11 @@ namespace DepupOfficeDesktop.Forms
 
         private void ShowExcelSettingsDialog()
         {
-            using var dlg = new Form
-            {
-                Text = "Pengaturan Excel & CSV",
-                Size = new Size(400, 250),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false,
-                BackColor = Theme.SURFACE
-            };
-
-            var lblCurr = new Label { Text = "Simbol mata uang:", Font = Theme.FontLabel(10f), Location = new Point(20, 24), AutoSize = true };
-            var cmbCurr = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(175, 22), Width = 185, Font = Theme.FontBody(10f) };
-            cmbCurr.Items.AddRange(new object[] { "Rp", "$", "€" });
-            cmbCurr.SelectedItem = _currentCurrency;
-
-            var chkGrid = new CheckBox
-            {
-                Text = "Tampilkan garis kisi tabel",
-                Checked = _currentGridlines,
-                Font = Theme.FontLabel(10f),
-                Location = new Point(20, 74),
-                AutoSize = true
-            };
-
-            var btnSave = Theme.CreateButton("Terapkan", true, Theme.TEAL, 38, 340);
-            btnSave.Location = new Point(20, 136);
-            btnSave.Click += (s, e) =>
+            using var dlg = new Dlg("Pengaturan Excel & CSV", "Berlaku untuk semua spreadsheet yang dibuka di aplikasi ini.", 440);
+            var symbols = new[] { "Rp", "$", "€" };
+            var cmbCurr = dlg.Choice("Simbol mata uang", symbols, Math.Max(0, Array.IndexOf(symbols, _currentCurrency)));
+            var chkGrid = dlg.Check("Tampilkan garis kisi tabel", _currentGridlines);
+            dlg.Action("Terapkan", true, () =>
             {
                 _currentCurrency = cmbCurr.SelectedItem?.ToString() ?? "Rp";
                 _currentGridlines = chkGrid.Checked;
@@ -175,10 +152,8 @@ namespace DepupOfficeDesktop.Forms
                 RenderGrid();
                 _ribbon.InvalidateOtherPages(); _ribbon.Rebuild();   // AutoSum di tab Beranda ikut pengaturan
                 dlg.Close();
-            };
-
-            dlg.Controls.AddRange(new Control[] { lblCurr, cmbCurr, chkGrid, btnSave });
-            Theme.ScaleRawDialog(dlg);
+            }, Theme.TEAL);
+            dlg.Action("Batal", false, dlg.Close, Theme.TEXT);
             dlg.ShowDialog(this);
         }
 

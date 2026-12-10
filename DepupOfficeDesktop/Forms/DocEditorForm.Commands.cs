@@ -127,54 +127,44 @@ namespace DepupOfficeDesktop.Forms
 
         private void LockDocument()
         {
-            using var dlg = new Form { Text = "Kunci dokumen", ClientSize = new Size(Theme.S(380), Theme.S(210)), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, BackColor = Theme.SURFACE };
-            var info = new Label { Text = "Dokumen hanya bisa dibaca di Word / Depup Office. Untuk mengedit perlu password ini.", Location = new Point(Theme.S(16), Theme.S(12)), Size = new Size(Theme.S(350), Theme.S(40)), Font = Theme.FontBody(9.5f), ForeColor = Theme.MUTED };
-            var p1 = new TextBox { UseSystemPasswordChar = true, PlaceholderText = "Password", Location = new Point(Theme.S(16), Theme.S(60)), Width = Theme.S(348) };
-            var p2 = new TextBox { UseSystemPasswordChar = true, PlaceholderText = "Ulangi password", Location = new Point(Theme.S(16), Theme.S(98)), Width = Theme.S(348) };
-            var ok = Theme.CreateButton("Kunci", true, Theme.ACCENT, Theme.S(36), Theme.S(120)); ok.Location = new Point(Theme.S(244), Theme.S(150));
-            ok.Click += (s, e) =>
+            using var dlg = new Dlg("Kunci dokumen", "Dokumen tetap bisa dibuka dan dibaca di Word atau Depup Office. Untuk mengeditnya perlu password ini.", 460);
+            var p1 = dlg.Field("Password", "", password: true);
+            var p2 = dlg.Field("Ulangi password", "", password: true);
+            bool locked = false;
+            dlg.Action("Kunci", true, () =>
             {
                 if (p1.Text.Length < 4) { Theme.Toast(dlg, "Password minimal 4 karakter"); return; }
                 if (p1.Text != p2.Text) { Theme.Toast(dlg, "Password tidak sama"); return; }
-                dlg.DialogResult = DialogResult.OK;
-            };
-            dlg.Controls.AddRange(new Control[] { info, p1, p2, ok }); dlg.AcceptButton = ok;
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                locked = true;
+                dlg.Close();
+            });
+            dlg.Action("Batal", false, dlg.Close, Theme.TEXT);
+            dlg.ShowDialog(this);
+            if (!locked) return;
             _protectPw = p1.Text; _removeProtection = false;
             MarkDirty();
             Theme.Toast(this, "Dokumen dikunci saat disimpan");
         }
 
         // ================================================================ Cari & Ganti
-        private Form? _findForm;
+        private FindReplaceWindow? _findForm;
 
         private void ShowFindReplace(bool replace)
         {
-            if (_findForm is { IsDisposed: false }) { _findForm.Activate(); return; }
-            var f = new Form { Text = "Cari & ganti", ClientSize = new Size(Theme.S(420), Theme.S(196)), FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.Manual, Owner = this, ShowInTaskbar = false, BackColor = Theme.SURFACE };
-            f.Location = new Point(Right - f.Width - Theme.S(40), Top + Theme.S(140));
-            var q = new TextBox { PlaceholderText = "Cari…", Location = new Point(Theme.S(14), Theme.S(14)), Width = Theme.S(392), Font = Theme.FontBody(10.5f) };
-            var r = new TextBox { PlaceholderText = "Ganti dengan…", Location = new Point(Theme.S(14), Theme.S(52)), Width = Theme.S(392), Font = Theme.FontBody(10.5f) };
-            var cs = new CheckBox { Text = "Huruf besar/kecil sama persis", Location = new Point(Theme.S(14), Theme.S(90)), AutoSize = true, Font = Theme.FontBody(9.5f) };
-            var info = new Label { Location = new Point(Theme.S(240), Theme.S(92)), AutoSize = true, ForeColor = Theme.MUTED, Font = Theme.FontBody(9f) };
-            Button B(string t, int x, bool primary) { var b = Theme.CreateButton(t, primary, Theme.ACCENT, Theme.S(34), Theme.S(124)); b.Location = new Point(Theme.S(x), Theme.S(138)); if (!primary) b.BackColor = Theme.SOFT; return b; }
-            var next = B("Berikutnya", 14, true); var rep = B("Ganti", 148, false); var all = B("Ganti semua", 282, false);
-            StringComparison Cmp() => cs.Checked ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-            next.Click += (s, e) => info.Text = FindNext(q.Text, Cmp()) ? "" : "Tidak ditemukan";
-            rep.Click += (s, e) =>
-            {
-                var b = _current;
-                if (b != null && q.Text.Length > 0 && b.SelectionLength == q.Text.Length && string.Equals(b.SelectedText, q.Text, Cmp())) { b.SelectedText = r.Text; }
-                info.Text = FindNext(q.Text, Cmp()) ? "" : "Tidak ada lagi";
-            };
-            all.Click += (s, e) => info.Text = $"{ReplaceAll(q.Text, r.Text, Cmp())} diganti";
-            q.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; next.PerformClick(); } };
-            f.Controls.AddRange(new Control[] { q, r, cs, info, next, rep, all });
-            f.AcceptButton = next;
-            if (_current?.SelectionLength > 0 && _current.SelectedText.IndexOfAny(new[] { '\n', '\v', '\r' }) < 0) q.Text = _current.SelectedText;
-            _findForm = f;
-            f.Show(this);
-            (replace ? r : q).Focus();
+            if (_findForm is { IsDisposed: false }) { _findForm.Activate(); _findForm.FocusField(replace); return; }
+            string seed = _current?.SelectionLength > 0 && _current.SelectedText.IndexOfAny(new[] { '\n', '\v', '\r' }) < 0 ? _current.SelectedText : "";
+            _findForm = new FindReplaceWindow(this,
+                (q, cmp) => FindNext(q, cmp) ? "" : "Tidak ditemukan",
+                (q, rep, cmp) =>
+                {
+                    var b = _current;
+                    if (b != null && b.SelectionLength == q.Length && string.Equals(b.SelectedText, q, cmp)) b.SelectedText = rep;
+                    return FindNext(q, cmp) ? "" : "Tidak ada lagi";
+                },
+                (q, rep, cmp) => $"{ReplaceAll(q, rep, cmp)} diganti",
+                seed);
+            _findForm.Show(this);
+            _findForm.FocusField(replace);
         }
 
         /// <summary>Cari di model (seluruh dokumen, termasuk paragraf yang belum dibuatkan kotak), mulai dari kursor.</summary>
@@ -249,16 +239,14 @@ namespace DepupOfficeDesktop.Forms
 
         private void InsertTable()
         {
-            using var dlg = new Form { Text = "Sisipkan tabel", ClientSize = new Size(Theme.S(300), Theme.S(150)), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, BackColor = Theme.SURFACE };
-            var lr = new Label { Text = "Baris", Location = new Point(Theme.S(20), Theme.S(22)), AutoSize = true, Font = Theme.FontBody(10f) };
-            var nr = new NumericUpDown { Minimum = 1, Maximum = 200, Value = 3, Location = new Point(Theme.S(110), Theme.S(18)), Width = Theme.S(80) };
-            Theme.StyleUpDown(nr);
-            var lc = new Label { Text = "Kolom", Location = new Point(Theme.S(20), Theme.S(58)), AutoSize = true, Font = Theme.FontBody(10f) };
-            var nc = new NumericUpDown { Minimum = 1, Maximum = 20, Value = 3, Location = new Point(Theme.S(110), Theme.S(54)), Width = Theme.S(80) };
-            Theme.StyleUpDown(nc);
-            var ok = Theme.CreateButton("Sisipkan", true, Theme.ACCENT, Theme.S(36), Theme.S(120)); ok.Location = new Point(Theme.S(160), Theme.S(100)); ok.DialogResult = DialogResult.OK;
-            dlg.Controls.AddRange(new Control[] { lr, nr, lc, nc, ok }); dlg.AcceptButton = ok;
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            using var dlg = new Dlg("Sisipkan tabel", "", 380);
+            var nr = dlg.Number("Baris", 1, 200, 3);
+            var nc = dlg.Number("Kolom", 1, 20, 3);
+            bool ok = false;
+            dlg.Action("Sisipkan", true, () => { ok = true; dlg.Close(); });
+            dlg.Action("Batal", false, dlg.Close, Theme.TEXT);
+            dlg.ShowDialog(this);
+            if (!ok) return;
             int rows = (int)nr.Value, cols = (int)nc.Value;
             int tpl = _current?.Para.Origin >= 0 ? _current.Para.Origin : -1;
             int colW = Math.Max(400, Page.TextWidth / cols);
@@ -336,20 +324,17 @@ namespace DepupOfficeDesktop.Forms
         private void PageSetupDialog()
         {
             var pg = Page;
-            using var dlg = new Form { Text = "Pengaturan halaman", ClientSize = new Size(Theme.S(380), Theme.S(250)), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, BackColor = Theme.SURFACE };
-            Label L(string t, int y) => new() { Text = t, Location = new Point(Theme.S(20), Theme.S(y + 4)), AutoSize = true, Font = Theme.FontBody(10f) };
-            var size = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Theme.S(150), Theme.S(20)), Width = Theme.S(200) };
-            size.Items.AddRange(new object[] { "A4 (21 × 29,7 cm)", "Letter (21,6 × 27,9 cm)", "F4 / Folio (21,5 × 33 cm)", "Legal (21,6 × 35,6 cm)" });
+            using var dlg = new Dlg("Pengaturan halaman", "", 420);
             int sw = Math.Min(pg.W, pg.H), sh = Math.Max(pg.W, pg.H);
-            size.SelectedIndex = (sw, sh) switch { (12240, 15840) => 1, (11907, 18720) => 2, (12240, 20160) => 3, _ => 0 };
-            var orient = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Theme.S(150), Theme.S(60)), Width = Theme.S(200) };
-            orient.Items.AddRange(new object[] { "Potret", "Lanskap" }); orient.SelectedIndex = pg.W > pg.H ? 1 : 0;
-            var margin = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Theme.S(150), Theme.S(100)), Width = Theme.S(200) };
-            margin.Items.AddRange(new object[] { "Biarkan seperti sekarang", "Normal (2,54 cm)", "Sempit (1,27 cm)", "Sedang (1,9 cm)", "Lebar (3,8 cm)" }); margin.SelectedIndex = 0;
-            var ok = Theme.CreateButton("Terapkan", true, Theme.ACCENT, Theme.S(36), Theme.S(120)); ok.Location = new Point(Theme.S(230), Theme.S(190)); ok.DialogResult = DialogResult.OK;
-            dlg.Controls.AddRange(new Control[] { L("Ukuran kertas", 20), size, L("Orientasi", 60), orient, L("Margin", 100), margin, ok });
-            dlg.AcceptButton = ok;
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            var size = dlg.Choice("Ukuran kertas", new[] { "A4 (21 × 29,7 cm)", "Letter (21,6 × 27,9 cm)", "F4 / Folio (21,5 × 33 cm)", "Legal (21,6 × 35,6 cm)" },
+                (sw, sh) switch { (12240, 15840) => 1, (11907, 18720) => 2, (12240, 20160) => 3, _ => 0 });
+            var orient = dlg.Choice("Orientasi", new[] { "Potret", "Lanskap" }, pg.W > pg.H ? 1 : 0);
+            var margin = dlg.Choice("Margin", new[] { "Biarkan seperti sekarang", "Normal (2,54 cm)", "Sempit (1,27 cm)", "Sedang (1,9 cm)", "Lebar (3,8 cm)" }, 0);
+            bool ok = false;
+            dlg.Action("Terapkan", true, () => { ok = true; dlg.Close(); });
+            dlg.Action("Batal", false, dlg.Close, Theme.TEXT);
+            dlg.ShowDialog(this);
+            if (!ok) return;
             (int w, int h) = size.SelectedIndex switch { 1 => (12240, 15840), 2 => (11907, 18720), 3 => (12240, 20160), _ => (11906, 16838) };
             bool land = orient.SelectedIndex == 1;
             if (land) (w, h) = (h, w);

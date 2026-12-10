@@ -67,43 +67,18 @@ namespace DepupOfficeDesktop.Forms
             ocr = true; quality = 90;
             bool ok = false;
             bool ocrVal = true; int qVal = 90;
-            using var dlg = new Form
-            {
-                Text = "Opsi simpan PDF",
-                ClientSize = new Size(S(470), S(286)),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false,
-                BackColor = Theme.SURFACE
-            };
-            var chk = new CheckBox
-            {
-                Text = "Buat teks bisa dicari & disalin (OCR, lebih lama)", Checked = true,
-                Location = new Point(S(22), S(20)), AutoSize = true, Font = Theme.FontLabel(10f)
-            };
-            var lbl = new Label { Text = "Kualitas gambar:", Location = new Point(S(22), S(62)), AutoSize = true, Font = Theme.FontLabel(10f) };
-            var cmb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(S(150), S(58)), Width = S(180) };
-            cmb.Items.AddRange(new object[] { "Tinggi (file lebih besar)", "Sedang", "Hemat ukuran" });
-            cmb.SelectedIndex = 0;
-            var info = new Label
-            {
-                Text = message,
-                Location = new Point(S(22), S(100)), Size = new Size(S(426), S(100)), ForeColor = Theme.MUTED, Font = Theme.FontBody(9.5f)
-            };
-            var btnSave = Theme.CreateButton("Simpan", true, Theme.ACCENT, S(38), S(160));
-            btnSave.Location = new Point(S(288), S(216));
-            btnSave.Click += (s, e) =>
+            using var dlg = new Dlg("Opsi simpan PDF", "", 480);
+            dlg.Label(message, top: 0);   // penjelasan dulu, baru pilihannya
+            var chk = dlg.Check("Buat teks bisa dicari & disalin (OCR, lebih lama)", true);
+            var cmb = dlg.Choice("Kualitas gambar", new[] { "Tinggi (berkas lebih besar)", "Sedang", "Hemat ukuran" }, 0);
+            dlg.Action("Simpan", true, () =>
             {
                 ocrVal = chk.Checked;
                 qVal = cmb.SelectedIndex == 0 ? 90 : cmb.SelectedIndex == 1 ? 80 : 65;
                 ok = true;
-                dlg.DialogResult = DialogResult.OK;
-            };
-            var btnCancel = Theme.CreateButton("Batal", false, Theme.TEXT, S(38), S(120));
-            btnCancel.Location = new Point(S(150), S(216));
-            btnCancel.Click += (s, e) => dlg.DialogResult = DialogResult.Cancel;
-            dlg.Controls.AddRange(new Control[] { chk, lbl, cmb, info, btnSave, btnCancel });
+                dlg.Close();
+            });
+            dlg.Action("Batal", false, dlg.Close, Theme.TEXT);
             dlg.ShowDialog(this);
             ocr = ocrVal; quality = qVal;
             return ok;

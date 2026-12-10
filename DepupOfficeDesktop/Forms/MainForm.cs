@@ -448,22 +448,11 @@ namespace DepupOfficeDesktop.Forms
 
         private bool ShowRenameDialog(string filePath)
         {
-            using var dlg = new Form
-            {
-                Text = "Ubah nama berkas",
-                Size = new Size(420, 180),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false,
-                BackColor = Theme.SURFACE
-            };
-            var lbl = new Label { Text = "Nama berkas baru:", Location = new Point(18, 18), AutoSize = true, Font = Theme.FontLabel(9.5f) };
-            var txt = new TextBox { Text = Path.GetFileNameWithoutExtension(filePath), Location = new Point(18, 46), Width = 365, Font = Theme.FontBody(10f) };
-            var btn = Theme.CreateButton("Simpan nama", true, Theme.ACCENT, 36, 140);
-            btn.Location = new Point(243, 86);
+            using var dlg = new Dlg("Ubah nama berkas", Path.GetFileName(filePath), 460);
+            var txt = dlg.Field("Nama baru", Path.GetFileNameWithoutExtension(filePath));
             bool succeeded = false;
-            btn.Click += async (s, e) =>
+            Button? btn = null;
+            btn = dlg.Action("Simpan", true, async () =>
             {
                 string? renamed = AppStorage.RenameFile(filePath, txt.Text);
                 if (renamed == null)
@@ -472,7 +461,7 @@ namespace DepupOfficeDesktop.Forms
                     return;
                 }
                 succeeded = true;
-                btn.Enabled = false;
+                btn!.Enabled = false;
                 try
                 {
                     if (!await _historyService.UpdatePathAsync(filePath, renamed))
@@ -484,10 +473,10 @@ namespace DepupOfficeDesktop.Forms
                 }
                 if (!dlg.IsDisposed) dlg.Close();
                 if (_activeViewer == null && !IsDisposed) RenderCurrentTab(preserveScroll: true);
-            };
-            dlg.AcceptButton = btn;
-            dlg.Controls.AddRange(new Control[] { lbl, txt, btn });
-            ShowScaledDialog(dlg);
+            });
+            dlg.Action("Batal", false, dlg.Close, Theme.TEXT);
+            dlg.Shown += (s, e) => { txt.Focus(); txt.SelectAll(); };
+            dlg.ShowDialog(this);
             return succeeded;
         }
 
@@ -658,33 +647,15 @@ namespace DepupOfficeDesktop.Forms
         {
             if (!PdfEngine.EnsureUnlocked(this, pdfPath)) return;
             int pages = PdfEngine.PageCount(pdfPath);
-            using var dlg = new Form
-            {
-                Text = "Pratinjau & pisah PDF",
-                Size = new Size(440, 270),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false,
-                BackColor = Theme.SURFACE
-            };
-
-            dlg.Controls.Add(new Label { Text = $"{Path.GetFileName(pdfPath)} (Total: {pages} halaman)", Font = Theme.FontLabel(10f), Location = new Point(20, 18), AutoSize = true });
-            dlg.Controls.Add(new Label { Text = "Dari halaman:", Font = Theme.FontBody(9.5f), Location = new Point(20, 58), AutoSize = true });
-            var numFrom = new NumericUpDown { Minimum = 1, Maximum = pages, Value = 1, Location = new Point(140, 56), Width = 100 };
-            Theme.StyleUpDown(numFrom);
-
-            dlg.Controls.Add(new Label { Text = "Sampai halaman:", Font = Theme.FontBody(9.5f), Location = new Point(20, 98), AutoSize = true });
-            var numTo = new NumericUpDown { Minimum = 1, Maximum = pages, Value = pages, Location = new Point(140, 96), Width = 100 };
-            Theme.StyleUpDown(numTo);
-
-            var btnSplit = Theme.CreateButton("Pisahkan halaman", true, Theme.ACCENT, 40, 380);
-            btnSplit.Location = new Point(20, 152);
-            btnSplit.Click += (s, e) =>
+            using var dlg = new Dlg("Pisah PDF", $"{Path.GetFileName(pdfPath)} · {pages} halaman", 440);
+            var numFrom = dlg.Number("Dari halaman", 1, pages, 1);
+            var numTo = dlg.Number("Sampai halaman", 1, pages, pages);
+            dlg.Label("Halaman yang dipilih disimpan sebagai PDF baru. Berkas aslinya tidak berubah.", top: 10);
+            dlg.Action("Pisahkan", true, () =>
             {
                 int f = (int)numFrom.Value;
                 int t = (int)numTo.Value;
-                if (f > t) { Theme.Toast(dlg, "Rentang halaman tidak valid"); return; }
+                if (f > t) { Theme.Toast(dlg, "Halaman awal melewati halaman akhir"); return; }
                 string outPdf = AppStorage.NewOut($"pisah_{f}-{t}", "pdf");
                 if (!Ui.Busy(dlg, "Memisahkan halaman PDF…", _ =>
                 {
@@ -695,10 +666,9 @@ namespace DepupOfficeDesktop.Forms
                 dlg.Close();
                 ShowOperationResultDialog("PDF berhasil dipisah", outPdf);
                 RenderCurrentTab();
-            };
-
-            dlg.Controls.AddRange(new Control[] { numFrom, numTo, btnSplit });
-            ShowScaledDialog(dlg);
+            });
+            dlg.Action("Batal", false, dlg.Close, Theme.TEXT);
+            dlg.ShowDialog(this);
         }
 
         // --- 3. Susun & Hapus Halaman PDF ---
@@ -941,7 +911,7 @@ namespace DepupOfficeDesktop.Forms
         {
             using var dlg = new Form
             {
-                Text = "Kode QR & barcode (standar ISO/IEC 18004)",
+                Text = "Kode QR",
                 Size = new Size(560, 560),
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -967,13 +937,13 @@ namespace DepupOfficeDesktop.Forms
                     {
                         string all = string.Join("\n\n", res.Select(r => $"{r.Format}:\n{r.Text}"));
                         Clipboard.SetText(res[0].Text);
-                        Msg.Show(dlg, $"Hasil Pindai ({res.Count} kode) — telah disalin ke Clipboard:\n\n{all}", "Hasil pindai QR", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        Msg.Show(dlg, $"Hasil pindai ({res.Count} kode). Isi kode pertama sudah disalin:\n\n{all}", "Hasil pindai QR", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                 }
             };
             pad.Controls.Add(btnScanImg);
 
-            pad.Controls.Add(new Label { Text = "Buat kode QR baru (pratinjau langsung):", Font = Theme.FontLabel(10f), Location = new Point(20, 70), AutoSize = true });
+            pad.Controls.Add(new Label { Text = "Buat kode QR baru", Font = Theme.FontLabel(10f), Location = new Point(20, 70), AutoSize = true });
 
             var pbQr = new PictureBox
             {
@@ -987,7 +957,7 @@ namespace DepupOfficeDesktop.Forms
 
             var lblStatus = new Label
             {
-                Text = "Ketik teks atau link di bawah untuk melihat pratinjau QR.",
+                Text = "Ketik teks atau tautan di bawah untuk membuat kode QR.",
                 Font = Theme.FontBody(9f),
                 ForeColor = Theme.MUTED,
                 Location = new Point(20, 364),
@@ -997,7 +967,7 @@ namespace DepupOfficeDesktop.Forms
 
             var txtQr = new TextBox
             {
-                Text = "https://github.com/MeledakCik/DepupOffice",
+                PlaceholderText = "Teks atau tautan, mis. https://contoh.id",
                 Font = Theme.FontBody(10.5f),
                 Location = new Point(20, 390),
                 Width = 500
@@ -1005,29 +975,29 @@ namespace DepupOfficeDesktop.Forms
             pad.Controls.Add(txtQr);
 
             Bitmap? currentQrBmp = null;
+            Button? btnSavePng = null;
             void UpdateQrPreview()
             {
                 string t = txtQr.Text.Trim();
-                if (string.IsNullOrEmpty(t))
-                {
-                    pbQr.Image = null;
-                    lblStatus.Text = "Ketik sesuatu untuk membuat kode QR.";
-                    return;
-                }
-                if (QrManager.IsTextTooLong(t))
-                {
-                    lblStatus.Text = "Teks terlalu panjang (maksimal 1.200 byte).";
-                    return;
-                }
+                // gambar lama tidak boleh tertinggal: Simpan PNG harus selalu sama dengan isian
+                pbQr.Image = null;
                 currentQrBmp?.Dispose();
-                currentQrBmp = QrManager.GenerateQr(t, 520, 520);
-                pbQr.Image = currentQrBmp;
-                lblStatus.Text = $"✓ Kode QR siap dipindai • {System.Text.Encoding.UTF8.GetByteCount(t)} byte";
+                currentQrBmp = null;
+                if (string.IsNullOrEmpty(t))
+                    lblStatus.Text = "Ketik teks atau tautan di bawah untuk membuat kode QR.";
+                else if (QrManager.IsTextTooLong(t))
+                    lblStatus.Text = "Teks terlalu panjang untuk kode QR (maksimal 1.200 byte).";
+                else
+                {
+                    currentQrBmp = QrManager.GenerateQr(t, 520, 520);
+                    pbQr.Image = currentQrBmp;
+                    lblStatus.Text = $"✓ Kode QR siap dipindai · {System.Text.Encoding.UTF8.GetByteCount(t)} byte";
+                }
+                if (btnSavePng != null) btnSavePng.Enabled = currentQrBmp != null;
             }
             txtQr.TextChanged += (s, e) => UpdateQrPreview();
-            UpdateQrPreview();
 
-            var btnSavePng = Theme.CreateButton("Simpan PNG", true, Theme.ACCENT, 40, 500);
+            btnSavePng = Theme.CreateButton("Simpan PNG", true, Theme.ACCENT, 40, 500);
             btnSavePng.Location = new Point(20, 434);
             btnSavePng.Click += (s, e) =>
             {
@@ -1037,6 +1007,7 @@ namespace DepupOfficeDesktop.Forms
                 Msg.Saved(dlg, "Kode QR tersimpan", $"Disimpan di:\n{dst}", dst);
             };
             pad.Controls.Add(btnSavePng);
+            UpdateQrPreview();
 
             dlg.FormClosed += (s, e) => currentQrBmp?.Dispose();
             dlg.Controls.Add(pad);
@@ -1117,7 +1088,7 @@ namespace DepupOfficeDesktop.Forms
         {
             using var dlg = new Form
             {
-                Text = "Tulis teks jadi PDF (A4 rapi)",
+                Text = "Tulis teks jadi PDF",
                 Size = new Size(560, 460),
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -1130,6 +1101,7 @@ namespace DepupOfficeDesktop.Forms
             var txtBody = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, PlaceholderText = "Ketik isi dokumen atau catatan di sini...", Location = new Point(20, 62), Size = new Size(500, 280), Font = Theme.FontBody(10.5f) };
             var btnCreate = Theme.CreateButton("Buat PDF", true, Theme.INDIGO, 42, 500);
             btnCreate.Location = new Point(20, 356);
+            bool created = false;
             btnCreate.Click += (s, e) =>
             {
                 if (string.IsNullOrWhiteSpace(txtBody.Text)) { Theme.Toast(dlg, "Teks masih kosong"); return; }
@@ -1139,9 +1111,18 @@ namespace DepupOfficeDesktop.Forms
                 PdfEngine.TextToPdf(content, outPdf);
                 AppStorage.AddRecent(outPdf);
                 AppStorage.SetLastJob("Teks ke PDF", outPdf);
+                created = true;
                 dlg.Close();
                 ShowOperationResultDialog("PDF berhasil dibuat dari teks", outPdf);
                 RenderCurrentTab();
+            };
+            // Esc atau tombol tutup tanpa sengaja tidak langsung membuang teks yang sudah diketik
+            dlg.FormClosing += (s, e) =>
+            {
+                if (created || e.CloseReason != CloseReason.UserClosing || string.IsNullOrWhiteSpace(txtBody.Text)) return;
+                if (Msg.Show(dlg, "Teks yang sudah diketik belum dijadikan PDF. Tutup dan buang teksnya?", "Tulis teks jadi PDF",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    e.Cancel = true;
             };
 
             dlg.Controls.AddRange(new Control[] { txtTitle, txtBody, btnCreate });
@@ -1162,7 +1143,7 @@ namespace DepupOfficeDesktop.Forms
             int pages = PdfEngine.PageCount(pdfPath);
             using var dlg = new Form
             {
-                Text = "Bubuhkan tanda tangan digital ke PDF",
+                Text = "Bubuhkan tanda tangan ke PDF",
                 Size = new Size(480, 410),
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -1171,18 +1152,18 @@ namespace DepupOfficeDesktop.Forms
                 BackColor = Theme.SURFACE
             };
 
-            dlg.Controls.Add(new Label { Text = "Gambar tanda tangan di kotak putih:", Location = new Point(20, 16), AutoSize = true, Font = Theme.FontLabel(9.5f) });
+            dlg.Controls.Add(new Label { Text = "Gambar tanda tangan di kotak putih", Location = new Point(20, 16), AutoSize = true, Font = Theme.FontLabel(9.5f) });
             var pad = new SignaturePadControl { Location = new Point(20, 42), Size = new Size(420, 170) };
 
             var btnClear = Theme.CreateButton("Bersihkan", false, Theme.TEXT, 30, 100);
             btnClear.Location = new Point(20, 220);
             btnClear.Click += (s, e) => pad.Clear();
 
-            dlg.Controls.Add(new Label { Text = $"Halaman (1-{pages}):", Location = new Point(20, 264), AutoSize = true, Font = Theme.FontLabel(9.5f) });
+            dlg.Controls.Add(new Label { Text = $"Halaman (1–{pages})", Location = new Point(20, 264), AutoSize = true, Font = Theme.FontLabel(9.5f) });
             var numPage = new NumericUpDown { Minimum = 1, Maximum = pages, Value = pages, Location = new Point(145, 262), Width = 80 };
             Theme.StyleUpDown(numPage);
 
-            dlg.Controls.Add(new Label { Text = "Posisi:", Location = new Point(240, 264), AutoSize = true, Font = Theme.FontLabel(9.5f) });
+            dlg.Controls.Add(new Label { Text = "Posisi", Location = new Point(240, 264), AutoSize = true, Font = Theme.FontLabel(9.5f) });
             var cmbPos = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(295, 260), Width = 145 };
             cmbPos.Items.AddRange(new object[] { "Kiri", "Tengah", "Kanan" });
             cmbPos.SelectedIndex = 2;
@@ -1203,7 +1184,7 @@ namespace DepupOfficeDesktop.Forms
                 RenderCurrentTab();
             };
 
-            var btnLib = Theme.CreateButton("Pustaka tanda tangan…", false, Theme.ACCENT, 30, 150);
+            var btnLib = Theme.CreateButton("Dari pustaka…", false, Theme.ACCENT, 30, 150);
             btnLib.Location = new Point(290, 220);
             btnLib.Click += (s, e) =>
             {
@@ -1254,7 +1235,7 @@ namespace DepupOfficeDesktop.Forms
 
             using var dlg = new Form
             {
-                Text = $"Folder DepupOffice — {AppStorage.OutDir}",
+                Text = "Folder DepupOffice",
                 Size = new Size(760, 580),
                 StartPosition = FormStartPosition.CenterParent,
                 BackColor = Theme.BG
@@ -1290,7 +1271,7 @@ namespace DepupOfficeDesktop.Forms
                         _ => allFiles.Count
                     };
                     bool sel = string.Equals(cName, activeFilter, StringComparison.OrdinalIgnoreCase);
-                    var b = Theme.CreateButton($"{cName} ({count})", sel, Theme.ACCENT, 34);
+                    var b = Theme.CreateButton($"{(cName == "SEMUA" ? "Semua" : cName)} ({count})", sel, Theme.ACCENT, 34);
                     b.Click += (s, e) => { activeFilter = cName; RenderFolderList(); };
                     chipsFlow.Controls.Add(b);
                 }
@@ -1313,14 +1294,18 @@ namespace DepupOfficeDesktop.Forms
 
                 if (filtered.Count == 0)
                 {
-                    var empty = new CardPanel { Width = 690, Height = 70 };
+                    // lokasi sebenarnya (bisa di OneDrive atau folder cadangan), bukan selalu Documents\DepupOffice
+                    string kind = activeFilter switch { "PDF" => " PDF", "Word" => " Word", "Excel" => " Excel", "Gambar" => " gambar", _ => "" };
+                    var empty = new CardPanel { Width = 690, Height = 78 };
                     empty.Controls.Add(new Label
                     {
-                        Text = $"Belum ada berkas kategori {activeFilter} di folder Documents\\DepupOffice.",
+                        Text = $"Belum ada berkas{kind} di folder {AppStorage.OutDir}",
                         Font = Theme.FontBody(10f),
                         ForeColor = Theme.MUTED,
-                        Location = new Point(18, 24),
-                        AutoSize = true
+                        Location = new Point(18, 18),
+                        AutoSize = true,
+                        MaximumSize = new Size(650, 0),
+                        UseMnemonic = false
                     });
                     listFlow.Controls.Add(empty);
                 }
@@ -1424,6 +1409,7 @@ namespace DepupOfficeDesktop.Forms
         /// </summary>
         private void ShowScaledDialog(Form dlg)
         {
+            Theme.EscapeCloses(dlg);
             if (Math.Abs(Theme.Scale - 1f) > 0.01f)
             {
                 dlg.AutoScaleMode = AutoScaleMode.None;

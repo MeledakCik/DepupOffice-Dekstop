@@ -1208,7 +1208,7 @@ namespace DepupOfficeDesktop.Forms
         {
             using var dlg = new Form
             {
-                Text = "Tanda tangan digital PDF",
+                Text = "Bubuhkan tanda tangan",
                 Size = new Size(480, 380),
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -1219,7 +1219,7 @@ namespace DepupOfficeDesktop.Forms
 
             var lbl = new Label
             {
-                Text = $"Gambar Tanda Tangan pada Halaman {_curPage + 1} dari {PageCount}:",
+                Text = $"Gambar tanda tangan untuk halaman {_curPage + 1} dari {PageCount}",
                 Font = Theme.FontLabel(10f),
                 Location = new Point(20, 16),
                 AutoSize = true
@@ -1227,8 +1227,8 @@ namespace DepupOfficeDesktop.Forms
 
             var pad = new SignaturePadControl { Location = new Point(20, 44), Size = new Size(420, 170) };
 
-            var lblPos = new Label { Text = "Posisi TTD:", Font = Theme.FontLabel(9.5f), Location = new Point(20, 228), AutoSize = true };
-            var cmbPos = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(110, 224), Width = 140 };
+            var lblPos = new Label { Text = "Posisi", Font = Theme.FontLabel(9.5f), Location = new Point(20, 228), AutoSize = true };
+            var cmbPos = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(80, 224), Width = 150 };
             cmbPos.Items.AddRange(new object[] { "Kiri bawah", "Tengah bawah", "Kanan bawah" });
             cmbPos.SelectedIndex = 2;
 
@@ -1256,7 +1256,7 @@ namespace DepupOfficeDesktop.Forms
             };
 
             // Pustaka TTD & stempel tersimpan (atau buat & simpan yang baru)
-            var btnLib = Theme.CreateButton("Pustaka tanda tangan…", false, Theme.ACCENT, 36, 140);
+            var btnLib = Theme.CreateButton("Dari pustaka…", false, Theme.ACCENT, 36, 140);
             btnLib.Location = new Point(300, 220);
             btnLib.Click += (s, e) =>
             {
@@ -1340,7 +1340,7 @@ namespace DepupOfficeDesktop.Forms
                 if (await _opt.Rename(_filePath) && !IsDisposed) Close();
                 return;
             }
-            string? input = PromptInput("Ubah nama", "Nama berkas baru:", Path.GetFileNameWithoutExtension(_fileName));
+            string? input = PromptInput("Ubah nama berkas", _fileName, "Nama baru", Path.GetFileNameWithoutExtension(_fileName));
             if (!string.IsNullOrWhiteSpace(input))
             {
                 string? renamed = AppStorage.RenameFile(_filePath, input);
@@ -1349,27 +1349,17 @@ namespace DepupOfficeDesktop.Forms
             }
         }
 
-        private string? PromptInput(string title, string label, string defaultVal)
+        /// <summary>Satu isian teks (sama dengan dialog Ubah nama di jendela utama). null = dibatalkan.</summary>
+        private string? PromptInput(string title, string subtitle, string label, string defaultVal)
         {
-            using var f = new Form
-            {
-                Text = title,
-                Size = new Size(400, 180),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false,
-                BackColor = Theme.SURFACE
-            };
-            var lbl = new Label { Text = label, Location = new Point(18, 18), AutoSize = true, Font = Theme.FontLabel(9.5f) };
-            var txt = new TextBox { Text = defaultVal, Location = new Point(18, 46), Width = 345, Font = Theme.FontBody(10f) };
-            var btnOk = Theme.CreateButton("OK", true, Theme.ACCENT, 34, 100);
-            btnOk.Location = new Point(263, 88);
+            using var d = new Dlg(title, subtitle, 460);
+            var txt = d.Field(label, defaultVal);
             string? result = null;
-            btnOk.Click += (s, e) => { result = txt.Text.Trim(); f.DialogResult = DialogResult.OK; f.Close(); };
-            f.Controls.AddRange(new Control[] { lbl, txt, btnOk });
-            Theme.ScaleRawDialog(f);
-            return f.ShowDialog(DlgOwner) == DialogResult.OK ? result : null;
+            d.Action("Simpan", true, () => { result = txt.Text.Trim(); d.Close(); });
+            d.Action("Batal", false, d.Close, Theme.TEXT);
+            d.Shown += (s, e) => { txt.Focus(); txt.SelectAll(); };
+            d.ShowDialog(DlgOwner);
+            return result;
         }
     }
 }

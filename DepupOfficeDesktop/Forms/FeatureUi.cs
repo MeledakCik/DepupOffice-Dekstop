@@ -30,8 +30,7 @@ namespace DepupOfficeDesktop.Forms
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Theme.SURFACE;
-            KeyPreview = true;
-            KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
+            Theme.EscapeCloses(this);
             var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
             int w = Math.Max(1, Math.Min(S(width), wa.Width - S(40)));
             _innerW = Math.Max(1, w - S(48) - SystemInformation.VerticalScrollBarWidth);
@@ -125,7 +124,7 @@ namespace DepupOfficeDesktop.Forms
 
         public CheckBox Check(string text, bool value)
         {
-            var c = new CheckBox { Text = text, Checked = value, AutoSize = true, Font = Theme.FontBody(10f), ForeColor = Theme.TEXT, MaximumSize = new Size(_innerW, 0) };
+            var c = new CheckBox { Text = text, Checked = value, AutoSize = true, Font = Theme.FontBody(10f), ForeColor = Theme.TEXT, MaximumSize = new Size(_innerW, 0), UseMnemonic = false };
             // CheckBox AutoSize tidak membungkus teks: kalimat panjang terpotong di tepi kanan. Bungkus ke beberapa baris.
             int glyph = S(24);
             var line = TextRenderer.MeasureText(text, c.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);

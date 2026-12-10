@@ -424,9 +424,32 @@ namespace DepupOfficeDesktop.Core
         /// </summary>
         public static void ScaleRawDialog(Form dlg)
         {
+            EscapeCloses(dlg);
             if (Math.Abs(Scale - 1f) < 0.01f) return;
             dlg.AutoScaleMode = AutoScaleMode.None;
             dlg.Scale(new SizeF(Scale, Scale));
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Form, object> _escCloses = new();
+
+        /// <summary>
+        /// Esc menutup dialog seperti tombol Batal. Saat daftar tarik-turun terbuka, Esc hanya menutup daftarnya
+        /// (bukan seluruh dialog).
+        /// </summary>
+        public static void EscapeCloses(Form f)
+        {
+            if (_escCloses.TryGetValue(f, out _)) return;
+            _escCloses.Add(f, true);
+            f.KeyPreview = true;
+            f.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode != Keys.Escape || e.Modifiers != Keys.None || e.Handled) return;
+                Control? c = f.ActiveControl;
+                while (c is ContainerControl { ActiveControl: { } inner }) c = inner;
+                if (c is ComboBox { DroppedDown: true }) return;
+                e.Handled = e.SuppressKeyPress = true;
+                f.Close();
+            };
         }
 
         /// <summary>Hanya untuk uji: menerima setiap pesan singkat (toast) yang ditampilkan.</summary>

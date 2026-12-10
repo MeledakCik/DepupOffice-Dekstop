@@ -630,7 +630,7 @@ namespace DepupOfficeDesktop.Forms
                 MinimizeBox = false,
                 BackColor = Theme.SURFACE
             };
-            dlg.Controls.Add(new Label { Text = "Goreskan tanda tangan di kotak putih:", Location = new Point(S(20), S(14)), AutoSize = true, Font = Theme.FontLabel(9.5f) });
+            dlg.Controls.Add(new Label { Text = "Goreskan tanda tangan di kotak putih", Location = new Point(S(20), S(14)), AutoSize = true, Font = Theme.FontLabel(9.5f) });
             var pad = new SignaturePadControl { Location = new Point(S(20), S(40)), Size = new Size(S(420), S(170)) };
             var btnClear = Theme.CreateButton("Bersihkan", false, Theme.TEXT, S(34), S(110));
             btnClear.Location = new Point(S(20), S(222));
@@ -643,7 +643,18 @@ namespace DepupOfficeDesktop.Forms
                 if (sig == null) { Theme.Toast(dlg, "Tanda tangan masih kosong"); return; }
                 dlg.DialogResult = DialogResult.OK;
             };
-            dlg.Controls.AddRange(new Control[] { pad, btnClear, btnOk });
+            // tanda tangan / stempel tersimpan, sama dengan dialog tanda tangan di Pembaca dan jendela utama
+            var btnLib = Theme.CreateButton("Dari pustaka…", false, Theme.ACCENT, S(34), S(140));
+            btnLib.Location = new Point(S(140), S(222));
+            btnLib.Click += (s, e) =>
+            {
+                var picked = Ui.PickStamp(dlg, "Pilih tanda tangan / stempel");
+                if (picked == null) return;
+                sig = picked;
+                dlg.DialogResult = DialogResult.OK;
+            };
+            dlg.Controls.AddRange(new Control[] { pad, btnClear, btnLib, btnOk });
+            Theme.EscapeCloses(dlg);
             if (dlg.ShowDialog(this) == DialogResult.OK && sig != null)
                 AddImageObject(sig, 0.25f);
         }
