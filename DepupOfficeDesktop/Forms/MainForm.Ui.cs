@@ -536,10 +536,14 @@ namespace DepupOfficeDesktop.Forms
             return r;
         }
 
-        /// <summary>Kartu kosong (Android emptyState): ikon, judul, penjelasan.</summary>
-        private Control CreateEmptyState(int width, CardIcon icon, string title, string text)
+        /// <summary>
+        /// Kartu kosong (Android emptyState): ikon, judul, penjelasan, dan tombol tindakan bila ada
+        /// (sama dengan kartu kosong di jendela Catatan).
+        /// </summary>
+        private Control CreateEmptyState(int width, CardIcon icon, string title, string text, string? action = null, Action? onAction = null)
         {
-            var card = new CardPanel { Width = width, Height = S(170), CornerRadius = 22, Margin = new Padding(0, 0, 0, S(12)) };
+            bool withAction = action != null && onAction != null;
+            var card = new CardPanel { Width = width, Height = S(withAction ? 220 : 170), CornerRadius = 22, Margin = new Padding(0, 0, 0, S(12)) };
             card.Controls.Add(new IconChip { Size = new Size(S(52), S(52)), Radius = S(26), Bg = Theme.SURFACE2, Fg = Theme.MUTED, Icon = icon, Location = new Point((width - S(52)) / 2, S(22)) });
             var t = L(title, Theme.FontHead(12f), Theme.TEXT, S(20), S(86), width - S(40), S(24));
             t.TextAlign = ContentAlignment.MiddleCenter;
@@ -547,6 +551,13 @@ namespace DepupOfficeDesktop.Forms
             d.TextAlign = ContentAlignment.TopCenter;
             card.Controls.Add(t);
             card.Controls.Add(d);
+            if (withAction)
+            {
+                var b = Theme.CreateButton(action!, true, Theme.ACCENT, S(38), S(150));
+                b.Location = new Point((width - b.Width) / 2, S(160));
+                b.Click += (s, e) => onAction!();
+                card.Controls.Add(b);
+            }
             return card;
         }
 
@@ -1359,12 +1370,14 @@ namespace DepupOfficeDesktop.Forms
                     matches.Count, ShowHistoryRows);
                 return;
             }
-            var (title, detail) = _searchQuery.Length > 0
-                ? ("Tidak ditemukan", "Coba kata kunci lain atau periksa tab yang sedang dibuka.")
+            // kaca pembesar hanya untuk hasil pencarian; daftar yang memang masih kosong diberi ikon & jalan keluarnya sendiri
+            Control empty = _searchQuery.Length > 0
+                ? CreateEmptyState(width, CardIcon.Search, "Tidak ditemukan", "Coba kata kunci lain atau periksa tab yang sedang dibuka.")
                 : _docsMode == 1
-                    ? ("Belum ada penanda", "Klik bintang di samping nama berkas pada tab Terkini.")
-                    : ("Belum ada berkas", "Pilih berkas atau seret dokumen ke jendela ini.");
-            ReplaceRows(panel, CreateEmptyState(width, CardIcon.Search, title, detail));
+                    ? CreateEmptyState(width, CardIcon.Star, "Belum ada penanda", "Klik bintang di samping nama berkas pada tab Terkini.")
+                    : CreateEmptyState(width, CardIcon.Folder, "Belum ada berkas", "Berkas yang Anda buka tampil di sini. Pilih berkas, atau seret dokumen ke jendela ini.",
+                        "Buka berkas", () => PickAndOpenSupportedFile());
+            ReplaceRows(panel, empty);
         }
 
         // ================= BUAT =================

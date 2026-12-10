@@ -71,7 +71,8 @@ namespace DepupOfficeDesktop.Forms
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Theme.BG;
             KeyPreview = true;
-            _name = "Presentasi baru";
+            // nama sementara mengikuti kartu yang dipilih; jadi nama berkas bawaan saat disimpan
+            _name = template switch { SlideDeck.TEMPLATE_SCHOOL => "Presentasi tugas", SlideDeck.TEMPLATE_PITCH => "Proposal usaha", _ => "Presentasi baru" };
             _deck = SlideDeck.Create(template);
 
             if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
@@ -437,6 +438,7 @@ namespace DepupOfficeDesktop.Forms
             m.Items.Add("Simpan\tCtrl+S", DepupIcons.Render("download", S(18), Theme.TEXT), (s, e) => Save());
             m.Items.Add("Simpan sebagai…\tCtrl+Shift+S", null, (s, e) => SaveAs());
             m.Items.Add("Ekspor PDF…", DepupIcons.Render("pdf", S(18), Theme.TEXT), (s, e) => ExportPdf());
+            m.Items.Add("Cetak…\tCtrl+P", DepupIcons.Render("print", S(18), Theme.TEXT), (s, e) => PrintSlides());
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Putar dari awal\tF5", DepupIcons.Render("play", S(18), Theme.TEXT), (s, e) => Play(false));
             m.Items.Add(new ToolStripSeparator());
@@ -494,6 +496,8 @@ namespace DepupOfficeDesktop.Forms
                 if (!_size.Focused) _size.Text = it!.Size.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
             }
             else { _font.Text = ""; _size.Text = ""; }
+            // seperti PowerPoint: tanpa teks terpilih kotak huruf ikut redup bersama tombol B/I/U di sebelahnya
+            _font.Enabled = _size.Enabled = text;
             void Mark(string key, bool on) { if (_toggles.TryGetValue(key, out var b)) b.Checked = on; }
             for (int a = 0; a < 3; a++) if (_alignBtns[a] != null) _alignBtns[a].Checked = text && it!.Align == a;
             if (_colorBtn != null) _colorBtn.Swatch = text ? it!.Color : null;
@@ -1230,6 +1234,7 @@ namespace DepupOfficeDesktop.Forms
             bool ctrl = (keyData & Keys.Control) != 0, shift = (keyData & Keys.Shift) != 0;
             if (keyData == (Keys.Control | Keys.S)) { Save(); return true; }
             if (keyData == (Keys.Control | Keys.Shift | Keys.S)) { SaveAs(); return true; }
+            if (keyData == (Keys.Control | Keys.P)) { PrintSlides(); return true; }
             if (key == Keys.F5) { Play(shift); return true; }
 
             if (_editor != null && _editor.Focused)
@@ -1310,7 +1315,7 @@ namespace DepupOfficeDesktop.Forms
 
         private sealed class NoResource : IDisposable { public void Dispose() { } }
 
-        private string BaseName => Path.GetFileNameWithoutExtension(_path ?? "Presentasi");
+        private string BaseName => Path.GetFileNameWithoutExtension(_path ?? _name);
 
         /// <summary>
         /// Simpan (Ctrl+S), aturan yang sama dengan editor Excel: presentasi baru → Simpan sebagai; berkas dari aplikasi lain
@@ -1363,7 +1368,7 @@ namespace DepupOfficeDesktop.Forms
         private bool SaveAs()
         {
             CommitEdit();
-            string suggestion = _path == null ? "Presentasi" : _deck.Foreign ? BaseName + " (edit)" : BaseName;
+            string suggestion = _path == null ? AppStorage.SuggestedName(_name) : _deck.Foreign ? BaseName + " (edit)" : BaseName;
             string dir = _path != null ? Path.GetDirectoryName(_path)! : AppStorage.OutDir;
             using var sfd = new SaveFileDialog
             {
@@ -1419,6 +1424,26 @@ namespace DepupOfficeDesktop.Forms
             AppStorage.AddRecent(target);
             AppStorage.SetLastJob("Presentasi ke PDF", target);
             Theme.Toast(this, $"PDF dibuat: {Path.GetFileName(target)}");
+        }
+
+        /// <summary>Cetak: tiap slide satu halaman lanskap, sama persis dengan hasil Ekspor PDF.</summary>
+        private void PrintSlides()
+        {
+            CommitEdit();
+            var snap = _deck.Clone();
+            string dir = Path.Combine(Path.GetTempPath(), "DepupOffice", "slide_print");
+            string tmp = Path.Combine(dir, Guid.NewGuid().ToString("N") + ".pdf");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var (ok, _) = Ui.Busy(this, "Menyiapkan cetak…", progress => { snap.ExportPdf(tmp, progress); return true; });
+                if (ok) PrintHelper.PrintPdf(this, tmp, Path.GetFileNameWithoutExtension(_name));
+            }
+            finally
+            {
+                try { File.Delete(tmp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

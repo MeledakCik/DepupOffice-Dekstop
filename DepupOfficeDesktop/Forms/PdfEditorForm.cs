@@ -77,7 +77,7 @@ namespace DepupOfficeDesktop.Forms
 
         private ComboBox _cmbFont = null!;
         private NumericUpDown _numSize = null!;
-        private OfficeButton _chkB = null!, _chkI = null!, _chkU = null!, _btnColor = null!;
+        private OfficeButton _chkB = null!, _chkI = null!, _chkU = null!, _btnColor = null!, _btnInk = null!;
         private readonly OfficeButton?[] _alignButtons = new OfficeButton?[3];
         private int _align;
         private Color _ink = Color.Black;
@@ -332,9 +332,9 @@ namespace DepupOfficeDesktop.Forms
             EditTool.EditText => "Klik baris teks asli di halaman untuk mengubahnya. Esc untuk selesai.",
             EditTool.Text => "Klik di halaman lalu ketik. Klik dua kali teks untuk menyuntingnya lagi.",
             EditTool.Highlight => "Seret di atas teks untuk menyorot.",
-            EditTool.Pen => "Tahan dan seret untuk mencoret. Warna pena ada di kanan baris alat.",
+            EditTool.Pen => "Tahan dan seret untuk mencoret. Ganti warnanya dengan tombol warna di sebelah Kotak.",
             EditTool.Whiteout => "Seret kotak di atas bagian rahasia. Isi di bawahnya dihapus permanen saat disimpan.",
-            EditTool.Box => "Seret untuk menggambar kotak.",
+            EditTool.Box => "Seret untuk menggambar kotak. Ganti warnanya dengan tombol warna di sebelah Kotak.",
             _ => !_dirty ? "Pilih alat di atas. Klik objek untuk memilih, seret untuk memindahkan, Delete untuk menghapus."
                 : _savePath != null ? $"Ctrl+S menyimpan ke {Path.GetFileName(_savePath)} · Ctrl+Shift+S menyimpan sebagai berkas baru."
                 : "Ctrl+S untuk memilih lokasi dan menyimpan PDF hasil edit."
@@ -417,7 +417,7 @@ namespace DepupOfficeDesktop.Forms
                 _chkI.Checked = t.Italic;
                 _chkU.Checked = t.Underline;
                 _ink = t.Ink;
-                _btnColor.Swatch = _ink;
+                _btnColor.Swatch = _btnInk.Swatch = _ink;
                 SetAlignUi(t.Align == StringAlignment.Center ? 1 : t.Align == StringAlignment.Far ? 2 : 0);
             }
             finally { _syncing = false; }
@@ -725,6 +725,7 @@ namespace DepupOfficeDesktop.Forms
             else if (e.Control && e.KeyCode == Keys.Y) { Redo(); e.Handled = true; }
             else if (e.Control && e.Shift && e.KeyCode == Keys.S) { _ = SaveAsAsync(); e.Handled = true; }
             else if (e.Control && e.KeyCode == Keys.S) { _ = SaveAsync(); e.Handled = true; }
+            else if (e.Control && e.KeyCode == Keys.P) { PrintDocument(); e.Handled = true; }
             else if (e.Control && e.KeyCode is Keys.Oemplus or Keys.Add) { ZoomBy(1.15f); e.Handled = true; }
             else if (e.Control && e.KeyCode is Keys.OemMinus or Keys.Subtract) { ZoomBy(1f / 1.15f); e.Handled = true; }
             else if (e.Control && e.KeyCode is Keys.D0 or Keys.NumPad0) { ZoomTrueSize(); e.Handled = true; }

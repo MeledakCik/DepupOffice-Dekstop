@@ -31,6 +31,28 @@ namespace DepupOfficeDesktop.Forms
             return bmp;
         }
 
+        /// <summary>
+        /// Cetak isi editor apa adanya, juga perubahan yang belum disimpan. Tanpa objek edit: PDF-nya sendiri (teks tetap tajam);
+        /// dengan objek edit: tiap halaman dirender bersama objeknya, jadi yang tercetak sama dengan yang terlihat.
+        /// </summary>
+        private void PrintDocument()
+        {
+            if (_exporting || _pages.Count == 0) return;
+            _canvas.EndEdit(true);
+            string name = Path.GetFileNameWithoutExtension(_savePath ?? _origin);
+            bool edited = _objs.Any(o => o.Count > 0);
+            string? pdf = !edited && string.Equals(Path.GetExtension(_src), ".pdf", StringComparison.OrdinalIgnoreCase) ? _src
+                : edited && !_dirty && _savePath != null && File.Exists(_savePath) ? _savePath : null;
+            if (pdf != null) { PrintHelper.PrintPdf(this, pdf, name); return; }
+            var pages = new List<Bitmap>(_pages.Count);
+            try
+            {
+                for (int i = 0; i < _pages.Count; i++) pages.Add(Flatten(i));
+                PrintHelper.PrintPages(this, pages, name);
+            }
+            finally { foreach (var b in pages) b.Dispose(); }
+        }
+
         private static (float W, float H) PageSizePt(Bitmap b)
         {
             float ratio = (float)b.Height / Math.Max(1, b.Width);

@@ -113,6 +113,11 @@ namespace DepupOfficeDesktop.Forms
             AddTool(EditTool.Pen, "edit", "Pena", "Coretan tangan bebas");
             AddTool(EditTool.Whiteout, "redact", "Sensor", "Sensor bagian rahasia; isi di bawahnya benar-benar dihapus saat disimpan");
             AddTool(EditTool.Box, "rect", "Kotak", "Gambar bingkai kotak");
+            // warna pena & kotak tepat di sebelah alatnya (tampil saat Pena/Kotak dipakai); warna teks ada di properti teks
+            _btnInk = new OfficeButton("edit", "", "Warna pena", OfficeButtonKind.Icon) { Accent = Theme.ACCENT, Margin = new Padding(S(1), 0, S(1), 0), Swatch = _ink, Visible = false };
+            _btnInk.Click += (s, e) => PickInkColor();
+            _tips.SetToolTip(_btnInk, "Warna pena");
+            _toolFlow.Controls.Add(_btnInk);
             _toolFlow.Controls.Add(Sep());
             _btnDelete = ToolBtn("trash", "Hapus", "Hapus objek terpilih (Delete)", () => _canvas.DeleteSelected());
 
@@ -135,6 +140,7 @@ namespace DepupOfficeDesktop.Forms
                 Minimum = 6, Maximum = 200, Value = 14, Width = S(58), Font = Theme.FontBody(9.5f), BorderStyle = BorderStyle.FixedSingle,
                 BackColor = Theme.SURFACE, ForeColor = Theme.TEXT, Margin = new Padding(S(2), S(2), S(6), 0), AccessibleName = "Ukuran huruf (pt)"
             };
+            Theme.StyleUpDown(_numSize);
             _numSize.ValueChanged += (s, e) => ApplyTextProps();
             _tips.SetToolTip(_numSize, "Ukuran huruf (pt)");
 
@@ -148,7 +154,7 @@ namespace DepupOfficeDesktop.Forms
             _chkB = Toggle("bold", "Tebal", () => { _chkB.Checked = !_chkB.Checked; ApplyTextProps(); });
             _chkI = Toggle("italic", "Miring", () => { _chkI.Checked = !_chkI.Checked; ApplyTextProps(); });
             _chkU = Toggle("underline", "Garis bawah", () => { _chkU.Checked = !_chkU.Checked; ApplyTextProps(); });
-            _btnColor = Toggle("font_color", "Warna teks, pena, dan kotak", PickInkColor);
+            _btnColor = Toggle("font_color", "Warna teks", PickInkColor);
             _btnColor.Swatch = _ink;
             for (int a = 0; a < 3; a++)
             {
@@ -228,14 +234,20 @@ namespace DepupOfficeDesktop.Forms
             _textGroup.Location = new Point(Math.Max(_toolFlow.Right + pad, _toolRow.ClientSize.Width - pad - _textGroup.Width), (h - _textGroup.Height) / 2);
         }
 
-        /// <summary>Properti teks hanya tampil saat berguna: alat Teks / Edit teks, atau teks terpilih. Warna juga untuk Pena & Kotak.</summary>
+        /// <summary>
+        /// Properti teks hanya tampil saat berguna: alat Teks / Edit teks, atau teks terpilih. Pena &amp; Kotak memakai tombol
+        /// warna di sebelah alatnya, dengan ikon alat itu.
+        /// </summary>
         private void UpdateContextGroup()
         {
             if (_textGroup == null) return;
             bool text = _canvas.Tool is EditTool.Text or EditTool.EditText || _canvas.Selected is TextObj;
-            bool ink = text || _canvas.Tool is EditTool.Pen or EditTool.Box;
-            foreach (Control c in _textGroup.Controls) c.Visible = text || ReferenceEquals(c, _btnColor);
-            _textGroupWanted = ink;
+            bool box = _canvas.Tool == EditTool.Box;
+            _btnInk.Visible = !text && (box || _canvas.Tool == EditTool.Pen);
+            _btnInk.Glyph = box ? "rect" : "edit";
+            string tip = box ? "Warna kotak" : "Warna pena";
+            if (_btnInk.AccessibleName != tip) { _btnInk.AccessibleName = tip; _tips.SetToolTip(_btnInk, tip); }
+            _textGroupWanted = text;
             LayoutToolRow();
         }
 
@@ -252,7 +264,7 @@ namespace DepupOfficeDesktop.Forms
             using var cd = new ColorDialog { Color = _ink, FullOpen = true };
             if (cd.ShowDialog(this) != DialogResult.OK) return;
             _ink = cd.Color;
-            _btnColor.Swatch = _ink;
+            _btnColor.Swatch = _btnInk.Swatch = _ink;
             _canvas.PenColor = _ink;
             if (_canvas.Tool != EditTool.Pen) ApplyTextProps();
         }
@@ -276,6 +288,7 @@ namespace DepupOfficeDesktop.Forms
             if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Simpan", Ico("save"), async (s, e) => await SaveAsync()) { ShortcutKeyDisplayString = "Ctrl+S" });
             menu.Items.Add(new ToolStripMenuItem("Simpan sebagai…", null, async (s, e) => await SaveAsAsync()) { ShortcutKeyDisplayString = "Ctrl+Shift+S" });
+            menu.Items.Add(new ToolStripMenuItem("Cetak…", Ico("print"), (s, e) => PrintDocument()) { ShortcutKeyDisplayString = "Ctrl+P" });
             string? shown = _savePath ?? (File.Exists(_origin) ? _origin : null);
             if (shown != null)
             {

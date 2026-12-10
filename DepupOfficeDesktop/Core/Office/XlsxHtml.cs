@@ -599,7 +599,7 @@ namespace DepupOfficeDesktop.Core.Office
 
         private const string CSS = @"
 html,body{margin:0;padding:0;background:#fff;color:#000}
-#main{padding-bottom:48px}
+#main{padding:16px 20px 64px}
 .sheet{position:relative;display:inline-block;min-width:100%}
 table.grid{border-collapse:collapse;table-layout:fixed}
 table.grid td{padding:0 3px;white-space:nowrap;overflow:hidden;vertical-align:bottom;line-height:1.15;box-sizing:border-box}

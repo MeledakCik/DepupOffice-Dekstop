@@ -176,12 +176,14 @@ namespace DepupOfficeDesktop.Forms
             Controls.Add(header);
         }
 
-        private void SetState(bool unlocked)
+        /// <summary>Kapsul status di kepala jendela. <paramref name="noPin"/>: Brankas belum dibuat, jadi belum ada yang terkunci.</summary>
+        private void SetState(bool unlocked, bool noPin = false)
         {
-            _statePill.Text = unlocked ? "Terbuka" : "Terkunci";
-            _statePill.Dot = unlocked ? Theme.SUCCESS : Theme.AMBER;
-            _statePill.Fg = unlocked ? Theme.SUCCESS : Theme.AMBER;
-            _statePill.Bg = unlocked ? Theme.SUCCESS_BG : Theme.AMBER_BG;
+            _statePill.Text = unlocked ? "Terbuka" : noPin ? "Belum ada PIN" : "Terkunci";
+            Color fg = unlocked ? Theme.SUCCESS : noPin ? Theme.MUTED : Theme.AMBER;
+            _statePill.Dot = fg;
+            _statePill.Fg = fg;
+            _statePill.Bg = unlocked ? Theme.SUCCESS_BG : noPin ? Theme.SURFACE2 : Theme.AMBER_BG;
             _statePill.Outline = Theme.Mix(_statePill.Bg, _statePill.Fg, 0.35);
             _statePill.Fit();
         }
@@ -361,7 +363,7 @@ namespace DepupOfficeDesktop.Forms
         private void ShowCreatePinView(VaultState state, bool startOver = false)
         {
             ClearBody();
-            SetState(false);
+            SetState(false, noPin: true);
             _subLabel.Text = _purpose ?? "Buat PIN untuk mengunci Brankas";
             int cw = S(480), inner = cw - S(48), x = S(24), y = S(22);
             var card = new CardPanel { Size = new Size(cw, S(400)), CornerRadius = 16 };
@@ -388,7 +390,7 @@ namespace DepupOfficeDesktop.Forms
             Put(ShowPinToggle(txtPin1, txtPin2), 14);
             txtPin1.TextChanged += (s, e) => strength.SetPin(txtPin1.Text);
 
-            var btnCreate = Theme.CreateButton(_purpose == null ? "Buat PIN & Buka Brankas" : "Buat PIN & lanjutkan", true, Theme.ACCENT, S(44), inner);
+            var btnCreate = Theme.CreateButton(_purpose == null ? "Buat PIN & buka Brankas" : "Buat PIN & lanjutkan", true, Theme.ACCENT, S(44), inner);
             Put(btnCreate, 4);
             var lblErr = new Label { Font = Theme.FontBody(9f), ForeColor = Theme.ERROR, AutoEllipsis = true, UseMnemonic = false, Size = new Size(inner, S(26)), TextAlign = ContentAlignment.MiddleLeft };
             Put(lblErr, 8);

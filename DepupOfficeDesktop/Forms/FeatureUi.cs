@@ -155,6 +155,7 @@ namespace DepupOfficeDesktop.Forms
         {
             if (!string.IsNullOrEmpty(label)) Label(label);
             var n = new NumericUpDown { Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), Font = Theme.FontBody(10f), Width = S(140), BackColor = Theme.FIELD, ForeColor = Theme.TEXT, BorderStyle = BorderStyle.FixedSingle };
+            Theme.StyleUpDown(n);
             Body.Controls.Add(n); n.Margin = new Padding(0, 0, 0, S(6));
             return n;
         }

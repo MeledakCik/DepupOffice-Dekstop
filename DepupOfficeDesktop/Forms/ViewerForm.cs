@@ -26,6 +26,13 @@ namespace DepupOfficeDesktop.Forms
         public Func<string, bool, Task<bool>>? BookmarkChanged;
         public Func<string, Task<bool>>? Rename;
         public Action? OnClosed;
+        /// <summary>
+        /// Pratinjau dari editor: berkasnya salinan sementara, jadi Edit, Tandai, Ubah nama, dan Tampilkan di folder tidak
+        /// ditawarkan (suntingan di salinan itu tidak akan sampai ke dokumen aslinya).
+        /// </summary>
+        public bool Preview;
+        /// <summary>Buka lembar cetak sekali begitu dokumen selesai dimuat (Ctrl+P di editor).</summary>
+        public bool PrintOnOpen;
     }
 
     /// <summary>
@@ -98,8 +105,9 @@ namespace DepupOfficeDesktop.Forms
             _paperTheme = AppStorage.Config.PdfReaderTheme;
             _zoom = Math.Clamp(AppStorage.Config.PdfDefaultZoom, 0.5f, 2.5f);
             _marked = AppStorage.IsBookmarked(_filePath);
+            _printPending = _opt.PrintOnOpen;
 
-            Text = $"{_fileName} — Pembaca — {Theme.AppName}";
+            Text = $"{_fileName} — {(_opt.Preview ? "Pratinjau" : "Pembaca")} — {Theme.AppName}";
             Size = new Size(1040, 780);
             MinimumSize = new Size(780, 560);
             StartPosition = FormStartPosition.CenterParent;
@@ -127,7 +135,18 @@ namespace DepupOfficeDesktop.Forms
             {
                 RenderStage();
                 DocumentReady?.Invoke();
+                if (!WebStageActive) PrintIfRequested();   // panggung web: menunggu halaman selesai dirender
             }
+        }
+
+        private bool _printPending;
+
+        /// <summary>Ctrl+P di editor: lembar cetak dibuka sekali, setelah dokumen siap dicetak.</summary>
+        private void PrintIfRequested()
+        {
+            if (!_printPending || IsDisposed) return;
+            _printPending = false;
+            BeginInvoke(new Action(() => { if (!IsDisposed && !_closing) PrintCurrentDocument(); }));
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
@@ -253,6 +272,7 @@ namespace DepupOfficeDesktop.Forms
             _btnBookmark = Tool("bookmark_off", "", ToggleBookmark);
             _bookmarkItem = _bar.Add(_btnBookmark, 40, menuText: "", menuIcon: "bookmark", menuAction: ToggleBookmark);
             UpdateBookmarkButton();
+            _bookmarkItem.Shown = !_opt.Preview;
             var voiceItem = _bar.Add(Tool("volume", "Bacakan", StartVoiceReader), 35, menuText: "Bacakan", menuIcon: "volume", menuAction: StartVoiceReader);
             _printItem = _bar.Add(Tool("print", "Cetak (Ctrl+P)", PrintCurrentDocument), 58, menuText: "Cetak", menuIcon: "print", menuAction: PrintCurrentDocument);
             _showItem = _bar.Add(Tool("play", "Putar presentasi (F5)", StartSlideshow), 34, menuText: "Putar presentasi", menuIcon: "play", menuAction: StartSlideshow);
@@ -439,6 +459,7 @@ namespace DepupOfficeDesktop.Forms
         // ---------- Edit & ekspor (satu tempat untuk semua jenis berkas) ----------
         private (string Label, string Tip, Action Run)? EditAction()
         {
+            if (_opt.Preview) return null;   // salinan pratinjau: editor aslinya masih terbuka di belakang
             if (_isPdf) return ("Edit PDF", "Ubah teks, tambah gambar atau tanda tangan, tutup bagian rahasia", EditThisPdf);
             if (_isPptx) return ("Edit presentasi", "Buka di Editor Presentasi", EditThisPresentation);
             if (_mime == AppStorage.MIME_DOCX) return ("Edit dokumen", "Buka di Editor Word", () => EditOffice(word: true));
@@ -683,6 +704,7 @@ namespace DepupOfficeDesktop.Forms
                 }
                 else office.Zoom = _zoom;
                 UpdateZoomLabels();
+                PrintIfRequested();
             };
             host.Controls.Add(office);
             _officeHost = host;
@@ -731,7 +753,7 @@ namespace DepupOfficeDesktop.Forms
             using var dialog = new SaveFileDialog
             {
                 Title = "Ekspor ke PDF", Filter = Ui.FilterPdf, DefaultExt = "pdf", AddExtension = true,
-                InitialDirectory = AppStorage.OutDir, FileName = AppStorage.BaseName(_fileName) + ".pdf"
+                InitialDirectory = AppStorage.OutDir, FileName = AppStorage.SuggestedName(Path.GetFileNameWithoutExtension(_fileName)) + ".pdf"
             };
             return dialog.ShowDialog(DlgOwner) == DialogResult.OK ? dialog.FileName : null;
         }
@@ -822,6 +844,7 @@ namespace DepupOfficeDesktop.Forms
                 foreach (var button in _pageActions) button.Enabled = true;
                 UpdatePageIndicator();
                 DocumentReady?.Invoke();
+                PrintIfRequested();
             }
             catch (OperationCanceledException) when (_closing) { }
             catch (Exception ex)
@@ -1299,9 +1322,12 @@ namespace DepupOfficeDesktop.Forms
                         if (n > 0) Msg.Saved(DlgOwner, "Gambar tersimpan", $"{n} gambar disimpan di folder Gambar.", AppStorage.PicturesDir);
                         else Theme.Toast(DlgOwner, "Tidak ada gambar tertanam yang dapat disimpan.");
                     });
-                Sep();
-                Add("Ubah nama…", "edit", RenameThisFile);
-                Add("Tampilkan di folder", "folder", () => ShellOpen.Reveal(_filePath));
+                if (!_opt.Preview)
+                {
+                    Sep();
+                    Add("Ubah nama…", "edit", RenameThisFile);
+                    Add("Tampilkan di folder", "folder", () => ShellOpen.Reveal(_filePath));
+                }
             }
             if (menu.Items.Count > 0 && menu.Items[menu.Items.Count - 1] is ToolStripSeparator last) menu.Items.Remove(last);
             ShowMenu(menu, anchor, owned);

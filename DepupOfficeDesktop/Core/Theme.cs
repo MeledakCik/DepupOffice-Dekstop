@@ -621,6 +621,8 @@ namespace DepupOfficeDesktop.Core
 
         private static void StyleControl(Control c)
         {
+            // panah naik/turun rata dengan isian juga untuk isian berlatar putih (mode terang), yang dilewati sebagai "kertas"
+            if (c is UpDownBase spin) StyleUpDown(spin);
             if (IsPaper(c)) return;
 
             switch (c)
@@ -734,7 +736,7 @@ namespace DepupOfficeDesktop.Core
         }
 
         /// <summary>
-        /// ComboBox ikut tema. Mode terang: gaya Flat. Mode gelap: tema gelap bawaan Windows (DarkMode_CFD) untuk kotak
+        /// ComboBox ikut tema. Mode terang: gaya bawaan Windows. Mode gelap: tema gelap bawaan Windows (DarkMode_CFD) untuk kotak
         /// &amp; tombol panah, plus scrollbar gelap di daftar pilihannya. Gaya Flat tidak dipakai di mode gelap karena
         /// menggambar garis tepi dan tombol panah dengan warna sistem (putih) di atas isian gelap.
         /// </summary>
@@ -744,13 +746,60 @@ namespace DepupOfficeDesktop.Core
             cb.ForeColor = TEXT;
             if (!Dark)
             {
-                cb.FlatStyle = FlatStyle.Flat;
+                // gaya bawaan Windows (isian putih, panah tipis), sama dengan kotak huruf di pita editor;
+                // gaya Flat menggambar tombol panah kecil bergaya lama dan pilihan berblok biru
+                cb.FlatStyle = FlatStyle.System;
                 return;
             }
             cb.FlatStyle = FlatStyle.System;   // tema bawaan butuh gambar native, bukan adaptor Flat WinForms
             cb.HandleCreated -= OnDarkComboHandleCreated;
             cb.HandleCreated += OnDarkComboHandleCreated;   // berlaku lagi bila handle dibuat ulang
             if (cb.IsHandleCreated) OnDarkComboHandleCreated(cb, EventArgs.Empty);
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, object> _spinStyled = new();
+
+        /// <summary>
+        /// Tombol naik/turun NumericUpDown digambar ulang rata dengan isiannya: latar warna isian, panah tipis seperti panah
+        /// ComboBox, sorot saat disentuh/ditekan. Tombol bawaan selalu bergaya terang (mencolok di mode gelap).
+        /// </summary>
+        public static void StyleUpDown(UpDownBase ud)
+        {
+            // anak UpDownBase: tombol (kontrol biasa) dan isian teks (TextBox)
+            var buttons = ud.Controls.Cast<Control>().FirstOrDefault(x => x is not TextBoxBase);
+            if (buttons == null || _spinStyled.TryGetValue(buttons, out _)) return;
+            _spinStyled.Add(buttons, ud);
+            int hot = -1;   // 0 = naik, 1 = turun
+            int HalfAt(Point p) => p.Y < buttons.ClientSize.Height / 2 ? 0 : 1;
+            buttons.MouseMove += (s, e) => { int h = HalfAt(e.Location); if (h != hot) { hot = h; buttons.Invalidate(); } };
+            buttons.MouseLeave += (s, e) => { hot = -1; buttons.Invalidate(); };
+            buttons.MouseDown += (s, e) => buttons.Invalidate();
+            buttons.MouseUp += (s, e) => buttons.Invalidate();
+            // Paint dipicu di akhir OnPaint tombol bawaan, jadi gambar ini menimpa tombol gaya lama
+            buttons.Paint += (s, e) =>
+            {
+                var g = e.Graphics;
+                var r = buttons.ClientRectangle;
+                if (r.Width <= 0 || r.Height <= 0) return;
+                Color field = ud.BackColor.A == 255 ? ud.BackColor : FIELD;
+                using (var b = new SolidBrush(field)) g.FillRectangle(b, r);
+                int half = r.Height / 2;
+                bool pressed = (Control.MouseButtons & MouseButtons.Left) != 0 && hot >= 0;
+                if (hot >= 0 && ud.Enabled)
+                {
+                    var hr = hot == 0 ? new Rectangle(0, 0, r.Width, half) : new Rectangle(0, half, r.Width, r.Height - half);
+                    using var hb = new SolidBrush(pressed ? LINE : SURFACE2);
+                    g.FillRectangle(hb, hr);
+                }
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                float w = Math.Max(2.5f, r.Width * 0.18f), hgt = w * 0.6f, cx = r.Width / 2f;
+                using var p = new Pen(ud.Enabled ? MUTED : LINE_STRONG, Math.Max(1.2f, S(1) * 1.3f))
+                { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round, LineJoin = System.Drawing.Drawing2D.LineJoin.Round };
+                float up = half / 2f, down = half + (r.Height - half) / 2f;
+                g.DrawLines(p, new[] { new PointF(cx - w, up + hgt / 2), new PointF(cx, up - hgt / 2), new PointF(cx + w, up + hgt / 2) });
+                g.DrawLines(p, new[] { new PointF(cx - w, down - hgt / 2), new PointF(cx, down + hgt / 2), new PointF(cx + w, down - hgt / 2) });
+            };
+            buttons.Invalidate();
         }
 
         private static void OnDarkComboHandleCreated(object? sender, EventArgs e)

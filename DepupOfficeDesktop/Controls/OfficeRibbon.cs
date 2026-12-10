@@ -28,7 +28,7 @@ namespace DepupOfficeDesktop.Controls
     /// </summary>
     public sealed class OfficeButton : Control
     {
-        private readonly string? _glyph;
+        private string? _glyph;
         private bool _checked, _hover, _down, _compact;
         private Color? _swatch;
 
@@ -52,7 +52,12 @@ namespace DepupOfficeDesktop.Controls
         }
 
         public OfficeButtonKind Kind { get; }
-        public string? Glyph => _glyph;
+        /// <summary>Ikon tombol; bisa diganti (mis. tombol warna mengikuti alat yang sedang dipakai). Lebar tombol tidak berubah.</summary>
+        public string? Glyph
+        {
+            get => _glyph;
+            set { var g = string.IsNullOrEmpty(value) ? null : value; if (g == _glyph) return; _glyph = g; Invalidate(); }
+        }
 
         /// <summary>Warna aksen untuk status tertekan (diisi oleh pita).</summary>
         public Color Accent { get; set; } = Theme.ACCENT;

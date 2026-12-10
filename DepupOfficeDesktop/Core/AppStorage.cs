@@ -274,6 +274,16 @@ namespace DepupOfficeDesktop.Core
             return string.IsNullOrWhiteSpace(b) ? "file" : b;
         }
 
+        /// <summary>
+        /// Nama berkas usulan di dialog Simpan: spasi, huruf beraksen, dan tanda baca biasa tetap (tidak seperti
+        /// <see cref="BaseName"/> untuk nama hasil olahan); hanya karakter yang dilarang Windows yang dibuang.
+        /// </summary>
+        public static string SuggestedName(string name)
+        {
+            string s = string.Concat(name.Split(Path.GetInvalidFileNameChars())).Trim().TrimEnd('.').Trim();
+            return s.Length == 0 ? "dokumen" : s;
+        }
+
         public static string NewOut(string baseName, string ext)
         {
             string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);

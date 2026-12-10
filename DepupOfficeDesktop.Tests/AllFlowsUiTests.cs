@@ -20,7 +20,8 @@ public sealed class AllFlowsUiTests(ITestOutputHelper output)
 {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
-    private sealed record Case(string Flow, Func<Fixtures, Step[]> Script, string OutPattern = "*", int MinNew = 1, object?[]? Args = null, Func<Fixtures, object?[]>? ArgsOf = null);
+    private sealed record Case(string Flow, Func<Fixtures, Step[]> Script, string OutPattern = "*", int MinNew = 1, object?[]? Args = null, Func<Fixtures, object?[]>? ArgsOf = null,
+        int MaxNew = int.MaxValue, string? Toast = null);
 
     public sealed class Fixtures
     {
@@ -126,6 +127,17 @@ public sealed class AllFlowsUiTests(ITestOutputHelper output)
         return !pad.IsEmpty;
     }
 
+    /// <summary>Kompres PDF: "Ukuran lain…" dengan batas separuh ukuran berkas, supaya kompresi sungguhan berjalan.</summary>
+    private static Step CompressBelow(string pdf) => new OnForm(f =>
+    {
+        var target = All(f).OfType<ComboBox>().FirstOrDefault(c => c.Items.Count == 6);
+        var size = All(f).OfType<NumericUpDown>().FirstOrDefault();
+        if (target == null || size == null) return false;
+        target.SelectedIndex = 4;
+        size.Value = Math.Clamp(new FileInfo(pdf).Length / 2000, size.Minimum, size.Maximum);
+        return true;
+    }, "pilih ukuran lain di bawah ukuran berkas");
+
     private static Step ClickText(string pattern) => new OnForm(f => Click(f, pattern), "klik «" + pattern + "»");
 
     private static readonly Case[] Cases =
@@ -134,7 +146,9 @@ public sealed class AllFlowsUiTests(ITestOutputHelper output)
         new("SplitPdfFlow", x => new[] { new Files(x.Pdf), Primary() }, "*.pdf"),
         new("OrganizePdfFlow", x => new[] { new Files(x.Pdf), Primary() }, "*.pdf"),
         new("ExtractPdfImagesFlow", x => new Step[] { new Files(x.PhotoPdf) }, "*.jpg"),
-        new("CompressPdfFlow", x => new[] { new Files(x.PhotoPdf), Primary() }, "*.pdf"),
+        new("CompressPdfFlow", x => new[] { new Files(x.PhotoPdf), CompressBelow(x.PhotoPdf), Primary() }, "*.pdf"),
+        // berkas sudah di bawah batas: diberi tahu, tanpa salinan kembar di Hasil olahan
+        new("CompressPdfFlow", x => new[] { new Files(x.Pdf), Primary() }, "*.pdf", MinNew: 0, MaxNew: 0, Toast: "sudah di bawah"),
         new("BatchImagesToPdfFlow", x => new Step[] { new Files(x.Jpg, x.Jpg2) }, "*.pdf", 2),
         new("CompressGalleryImagesFlow", x => new Step[] { new Files(x.Jpg, x.Jpg2) }, "*.jpg"),
         new("ImagesToSinglePdfFlow", x => new[] { new Files(x.Jpg, x.Png), Primary() }, "*.pdf"),
@@ -229,6 +243,8 @@ public sealed class AllFlowsUiTests(ITestOutputHelper output)
                     if (outcome != "ok") problems.Add(outcome);
                     if (robot.Pending > 0) problems.Add($"{robot.Pending} langkah skenario tidak terpakai (dialog yang diharapkan tidak muncul)");
                     if (created.Count < c.MinNew) problems.Add($"berkas hasil {created.Count} < {c.MinNew}");
+                    if (created.Count > c.MaxNew) problems.Add($"berkas hasil {created.Count} > {c.MaxNew}");
+                    if (c.Toast != null) lock (robot.Shell) if (!robot.Toasts.Any(s => s.Contains(c.Toast, StringComparison.Ordinal))) problems.Add($"pemberitahuan «{c.Toast}» tidak muncul");
                     if (!ExpectsError.Contains(c.Flow) && robot.ErrorMessages.Any()) problems.Add("pesan galat: " + string.Join(" / ", robot.ErrorMessages));
                     if (ExpectsError.Contains(c.Flow) && !robot.ErrorMessages.Any()) problems.Add("galat yang diharapkan tidak muncul");
                     foreach (var f in created.Where(f => f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))

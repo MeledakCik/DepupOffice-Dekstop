@@ -672,9 +672,11 @@ namespace DepupOfficeDesktop.Forms
             dlg.Controls.Add(new Label { Text = $"{Path.GetFileName(pdfPath)} (Total: {pages} halaman)", Font = Theme.FontLabel(10f), Location = new Point(20, 18), AutoSize = true });
             dlg.Controls.Add(new Label { Text = "Dari halaman:", Font = Theme.FontBody(9.5f), Location = new Point(20, 58), AutoSize = true });
             var numFrom = new NumericUpDown { Minimum = 1, Maximum = pages, Value = 1, Location = new Point(140, 56), Width = 100 };
+            Theme.StyleUpDown(numFrom);
 
             dlg.Controls.Add(new Label { Text = "Sampai halaman:", Font = Theme.FontBody(9.5f), Location = new Point(20, 98), AutoSize = true });
             var numTo = new NumericUpDown { Minimum = 1, Maximum = pages, Value = pages, Location = new Point(140, 96), Width = 100 };
+            Theme.StyleUpDown(numTo);
 
             var btnSplit = Theme.CreateButton("Pisahkan halaman", true, Theme.ACCENT, 40, 380);
             btnSplit.Location = new Point(20, 152);
@@ -836,17 +838,26 @@ namespace DepupOfficeDesktop.Forms
             }, initial);
             var customLabel = d.Label("Ukuran maksimal (KB)");
             var custom = d.Number("", 30, 100_000, last > 0 ? last : 300);
+            // berkas yang sudah memenuhi batas tidak berubah sama sekali: beri tahu sebelum pengguna menekan Kompres
+            var alreadyUnder = d.Label("", color: Theme.AMBER, top: 0);
             var levelLabel = d.Label("Tingkat kompresi");
             var level = d.Choice("", new[] { "Ringan, kualitas terjaga", "Sedang", "Tinggi, ukuran terkecil" }, Math.Clamp(AppStorage.Config.CompressLevel, 0, 2));
             d.Label("Batas ukuran unggah bisa berbeda di tiap seleksi. Periksa pengumuman resminya, lalu pilih atau isi ukurannya.", top: 8);
+            int? LimitOf(int i) => i == NoTarget ? null : i == Custom ? (int)custom.Value : presets[Math.Clamp(i, 0, presets.Length - 1)];
+            bool Under(int? kb) => kb is int k && before <= k * 1000L;
             void Sync()
             {
                 int i = target.SelectedIndex;
                 customLabel.Visible = custom.Visible = i == Custom;
                 levelLabel.Visible = level.Visible = i == NoTarget;
+                int? kb = LimitOf(i);
+                alreadyUnder.Visible = Under(kb);
+                if (kb is int limit)
+                    alreadyUnder.Text = $"Berkas ini sudah di bawah {LimitText(limit)}, jadi tidak perlu dikompres. Pilih batas yang lebih kecil bila perlu.";
                 d.Refit();
             }
             target.SelectedIndexChanged += (s, e) => Sync();
+            custom.ValueChanged += (s, e) => Sync();
             // disembunyikan saat Load (setelah semua isian punya handle): isian yang handle-nya baru dibuat belakangan
             // bisa berpindah urutan di FlowLayoutPanel, mis. kotak angka muncul di atas labelnya
             d.Load += (s, e) => Sync();
@@ -854,12 +865,18 @@ namespace DepupOfficeDesktop.Forms
             d.Action("Kompres", true, () =>
             {
                 int i = target.SelectedIndex;
-                int? limitKb = i == NoTarget ? null : i == Custom ? (int)custom.Value : presets[Math.Clamp(i, 0, presets.Length - 1)];
+                int? limitKb = LimitOf(i);
                 int lvl = Math.Clamp(level.SelectedIndex, 0, 2);
                 AppStorage.Config.CompressTargetKb = limitKb ?? 0;
                 AppStorage.Config.CompressLevel = lvl;
                 AppStorage.SaveConfig();
                 d.Close();
+                // hasilnya akan sama persis dengan berkas asli: jangan buat salinan kembar di Hasil olahan
+                if (Under(limitKb))
+                {
+                    Theme.Toast(this, $"{Path.GetFileName(pdfPath)} sudah di bawah {LimitText(limitKb!.Value)}. Berkas tidak diubah.");
+                    return;
+                }
 
                 // Portal unggah menghitung 1 KB sebagai 1000 atau 1024 byte. Target dihitung dengan 1000 byte
                 // supaya hasilnya lolos di keduanya (mesin kompres memakai 1 KB = 1024 byte).
@@ -1163,6 +1180,7 @@ namespace DepupOfficeDesktop.Forms
 
             dlg.Controls.Add(new Label { Text = $"Halaman (1-{pages}):", Location = new Point(20, 264), AutoSize = true, Font = Theme.FontLabel(9.5f) });
             var numPage = new NumericUpDown { Minimum = 1, Maximum = pages, Value = pages, Location = new Point(145, 262), Width = 80 };
+            Theme.StyleUpDown(numPage);
 
             dlg.Controls.Add(new Label { Text = "Posisi:", Location = new Point(240, 264), AutoSize = true, Font = Theme.FontLabel(9.5f) });
             var cmbPos = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(295, 260), Width = 145 };
