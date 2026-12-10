@@ -71,7 +71,9 @@ namespace DepupOfficeDesktop.Forms
         private Label _titleLbl = null!, _statusLbl = null!;
         private ComboBox _cmbFont = null!, _cmbSize = null!;
         private ParaBox? _current;
-        private readonly List<List<EBlock>> _undo = new(), _redo = new();
+        /// <summary>Satu titik urungkan: isi dokumen, header/footer, dan pengaturan halaman.</summary>
+        private sealed record UndoState(List<EBlock> Body, HeaderFooter Hf, PageSetup? Page);
+        private readonly List<UndoState> _undo = new(), _redo = new();
         private OfficeButton? _undoBtn, _redoBtn;
         private readonly System.Windows.Forms.Timer _snapTimer = new() { Interval = 900 };
         /// <summary>Jumlah kata di bilah status diperbarui setelah jeda mengetik (menghitung seluruh dokumen).</summary>
@@ -208,11 +210,12 @@ namespace DepupOfficeDesktop.Forms
 
         // ================================================================ undo / redo
         private List<EBlock> CloneBody() => _doc.Body.Select(b => b.DeepCopy()).ToList();
+        private UndoState CaptureState() => new(CloneBody(), _doc.Hf, _doc.Page);
 
         /// <summary>Simpan titik urungkan sebelum perubahan.</summary>
         internal void Snapshot()
         {
-            _undo.Add(CloneBody());
+            _undo.Add(CaptureState());
             if (_undo.Count > 60) _undo.RemoveAt(0);
             PaintUndo();
         }
@@ -227,7 +230,7 @@ namespace DepupOfficeDesktop.Forms
         private void Undo()
         {
             if (_undo.Count == 0) { Theme.Toast(this, "Tidak ada yang bisa diurungkan"); return; }
-            _redo.Add(CloneBody());
+            _redo.Add(CaptureState());
             Restore(_undo[^1]); _undo.RemoveAt(_undo.Count - 1);
             PaintUndo();
         }
@@ -235,7 +238,7 @@ namespace DepupOfficeDesktop.Forms
         private void Redo()
         {
             if (_redo.Count == 0) return;
-            _undo.Add(CloneBody());
+            _undo.Add(CaptureState());
             Restore(_redo[^1]); _redo.RemoveAt(_redo.Count - 1);
             PaintUndo();
         }
@@ -247,8 +250,12 @@ namespace DepupOfficeDesktop.Forms
             if (_redoBtn != null) _redoBtn.Enabled = _redo.Count > 0;
         }
 
-        private void Restore(List<EBlock> body)
+        private void Restore(UndoState state)
         {
+            var body = state.Body;
+            bool pageChanged = state.Page != _doc.Page;
+            _doc.Hf = state.Hf;
+            _doc.Page = state.Page;
             // kursor tetap di paragraf ke-n yang sama dan posisi gulir dipertahankan, bukan kembali ke awal dokumen
             var cur = _current is { IsDisposed: false } c ? c : null;
             int idx = cur != null ? DocOrderParas().IndexOf(cur.Para) : -1;
@@ -258,7 +265,7 @@ namespace DepupOfficeDesktop.Forms
             _dirty = true; UpdateTitle();
             _recover?.Changed();
             var paras = DocOrderParas();
-            RebuildDocument(idx >= 0 && paras.Count > 0 ? paras[Math.Min(idx, paras.Count - 1)] : null, caret);
+            RebuildDocument(idx >= 0 && paras.Count > 0 ? paras[Math.Min(idx, paras.Count - 1)] : null, caret, pageChanged ? 0 : 1f);
         }
 
         // ================================================================ fokus & toolbar sinkron

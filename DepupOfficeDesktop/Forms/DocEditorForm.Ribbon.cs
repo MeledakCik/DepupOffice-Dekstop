@@ -228,7 +228,7 @@ namespace DepupOfficeDesktop.Forms
                 default:  // Tampilan
                     page.Group("Zoom")
                         .Large(Btn("zoom_in", "Zoom", "Pilih tingkat zoom", ZoomMenu, OfficeButtonKind.Large, menu: true))
-                        .Large(Btn("zoom_fit", "100%", "Zoom 100%", () => SetZoom(1f), OfficeButtonKind.Large))
+                        .Large(Btn("zoom_100", "100%", "Ukuran asli (100%)", () => SetZoom(1f), OfficeButtonKind.Large))
                         .Large(Btn("page", "Lebar\nhalaman", "Paskan lebar halaman dengan jendela", FitPageWidth, OfficeButtonKind.Large));
                     page.Group("Pratinjau").Large(Btn("preview", "Pratinjau\n& PDF", "Pratinjau cetak, cetak & ekspor PDF", PreviewDoc, OfficeButtonKind.Large));
                     break;

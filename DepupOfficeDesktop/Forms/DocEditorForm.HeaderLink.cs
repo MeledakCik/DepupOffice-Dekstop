@@ -207,10 +207,11 @@ namespace DepupOfficeDesktop.Forms
             return grid;
         }
 
-        /// <summary>Header & footer tidak masuk riwayat urungkan (sama dengan pengaturan halaman).</summary>
+        /// <summary>Ganti header & footer sebagai satu langkah urungkan.</summary>
         internal void SetHf(HeaderFooter hf)
         {
             if (hf == _doc.Hf) return;
+            Snapshot();
             _doc.Hf = hf;
             MarkDirty();
             _vp.Invalidate();

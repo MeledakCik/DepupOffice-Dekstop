@@ -253,6 +253,38 @@ public sealed class DocEditorHeaderLinkTests : IDisposable
         });
     }
 
+    [Fact]
+    public void HeaderFooterAndPageSetupAreUndoneAndRedoneLikeText()
+    {
+        string path = _t.Docx("urung.docx", "Isi surat.");
+        Sta(() =>
+        {
+            var f = Open(path);
+            void Do(string name, params object[] args) => typeof(DocEditorForm).GetMethod(name, Any)!.Invoke(f, args);
+            var hf0 = f.Doc.Hf;
+            var page0 = f.Doc.Page!;
+
+            f.SetHf(f.Doc.Hf with { Header = new HfText(Left: "PT Contoh") });
+            Do("SetPage", new Func<PageSetup, PageSetup>(p => p with { W = p.H, H = p.W, Landscape = true }));
+            Assert.True(f.Doc.Page!.Landscape);
+
+            Do("Undo");   // langkah terakhir dulu: orientasi kembali, header tetap
+            Assert.Equal(page0, f.Doc.Page);
+            Assert.Equal("PT Contoh", f.Doc.Hf.Header.Left);
+            Do("Undo");
+            Assert.Equal(hf0, f.Doc.Hf);
+            Assert.Equal("Isi surat.", f.Doc.AllParas().First().Text);   // isi dokumen tidak ikut berubah
+
+            Do("Redo");
+            Assert.Equal("PT Contoh", f.Doc.Hf.Header.Left);
+            Assert.Equal(page0, f.Doc.Page);
+            Do("Redo");
+            Assert.True(f.Doc.Page!.Landscape);
+            Assert.InRange(f.Viewport.PaperBounds.Width, f.Px(f.Doc.Page.W) - 2, f.Px(f.Doc.Page.W) + 2);   // kertas digambar ulang selebar lanskap
+            Close(f);
+        });
+    }
+
     [Theory]
     [InlineData("contoh.id", "https://contoh.id")]
     [InlineData("www.contoh.id/halaman?a=1", "https://www.contoh.id/halaman?a=1")]

@@ -513,10 +513,14 @@ namespace DepupOfficeDesktop.Controls
                     L(pen, 0.5f, 0.74f, 0.5f, 0.9f); L(pen, 0.32f, 0.9f, 0.68f, 0.9f);
                     using (var gp = new GraphicsPath()) { gp.AddPolygon(new[] { P(0.42f, 0.28f), P(0.64f, 0.44f), P(0.42f, 0.6f) }); g.FillPath(accBr, gp); }
                     return;
-                case "zoom_fit":
-                    g.DrawRectangle(pen, R(0.12f, 0.12f, 0.76f, 0.76f).X, R(0.12f, 0.12f, 0.76f, 0.76f).Y, s * 0.76f, s * 0.76f);
-                    L(accPen, 0.3f, 0.3f, 0.7f, 0.7f); L(accPen, 0.7f, 0.3f, 0.3f, 0.7f);
-                    return;
+                case "zoom_100":
+                    {
+                        // ukuran asli: bingkai berisi "1:1" (kotak bersilang dulu terbaca seperti "tutup" / gambar rusak)
+                        var fr = R(0.06f, 0.2f, 0.88f, 0.6f);
+                        using (var gp = Theme.RoundedRect(Rectangle.Round(fr), (int)(s * 0.1f))) g.DrawPath(pen, gp);
+                        Letter("1:1", FontStyle.Bold, acc, 0.34f);
+                        return;
+                    }
                 case "ruler":
                     g.DrawRectangle(pen, R(0.06f, 0.32f, 0.88f, 0.36f).X, R(0.06f, 0.32f, 0.88f, 0.36f).Y, s * 0.88f, s * 0.36f);
                     for (int i = 1; i < 6; i++) L(pen, 0.06f + i * 0.147f, 0.32f, 0.06f + i * 0.147f, i % 2 == 0 ? 0.52f : 0.44f);
